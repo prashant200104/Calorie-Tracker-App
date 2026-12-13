@@ -12,9 +12,12 @@ Nutrient colours stay distinct in the dashboard summary: protein is emerald,
 carbs are blue, good fats are amber, bad fats are red, and fibre is teal.
 """
 
+import html
+
 import streamlit as st
 
-from analytics.targets import load_daily_targets
+from analytics.gut import load_gut_config
+from analytics.targets import load_daily_targets, load_floors
 from db.nutrients import LABEL, UNIT
 
 MACRO_COLORS = {
@@ -24,6 +27,9 @@ MACRO_COLORS = {
     "good_fat": "var(--ct-good-fat)",
     "bad_fat": "var(--ct-bad-fat)",
     "fiber": "var(--ct-fiber)",
+    "added_sugar": "var(--ct-sugar)",
+    "gut": "var(--ct-gut)",
+    "testosterone": "var(--ct-testo)",
 }
 
 CSS = """
@@ -36,6 +42,9 @@ CSS = """
   --ct-good-fat:#d97706;
   --ct-bad-fat: #dc2626;
   --ct-fiber:   #0e7490;
+  --ct-sugar:   #64748b;
+  --ct-gut:     #db2777;
+  --ct-testo:   #7c3aed;
   /* Fallback for a browser without color-mix; overridden just below. */
   --ct-card:    rgba(15,23,42,0.04);
   --ct-border:  rgba(15,23,42,0.14);
@@ -172,8 +181,37 @@ details[data-testid="stExpander"], [data-testid="stExpander"] {
 .ct-kcal-unit { font-size: .85rem; color: var(--ct-muted); font-weight: 600; }
 .ct-kcal-meta { color: var(--ct-muted); font-size: .8rem; font-weight: 600; margin-top: .35rem; }
 .ct-progress { grid-column: 2 / -1; height: 5px; width: 100%; overflow: hidden;
-               border-radius: 999px; background: var(--ct-border); }
+               border-radius: 999px; background: var(--ct-border); position: relative; }
+/* The busy-week floor. Inside the bar's clipped box, so exactly as tall as
+   the bar. Its colour is set inline: navy on light, white on dark. */
+.ct-progress-tick { position: absolute; top: 0; bottom: 0; width: 3px;
+                    margin-left: -1.5px; }
 .ct-progress-fill { display: block; height: 100%; border-radius: inherit; }
+/* Report card under a tapped trend bar: a header, then soft status boxes.
+   Tints are translucent so they sit right on light and dark pages alike. */
+.ct-report-head { display: flex; justify-content: space-between; align-items: baseline; }
+.ct-report-head b { font-size: .95rem; }
+.ct-report-score { font-size: 1.25rem; font-weight: 800; }
+.ct-report-sub { text-align: right; font-size: .72rem; font-weight: 700; margin: .1rem 0 .6rem; }
+.ct-report-box { border-radius: 10px; padding: .55rem .7rem .4rem; margin-top: .5rem; }
+.ct-report-title { display: flex; align-items: center; gap: .45rem; font-size: .75rem;
+                   font-weight: 800; margin-bottom: .3rem; }
+.ct-report-icon { width: 16px; height: 16px; border-radius: 999px; color: #fff; flex: none;
+                  display: inline-flex; align-items: center; justify-content: center;
+                  font-size: .62rem; font-weight: 900; }
+.ct-report-row { display: flex; justify-content: space-between; gap: .6rem; padding: .18rem 0 .18rem 1.6rem;
+                 font-size: .8rem; }
+.ct-report-row span:first-child { font-weight: 700; }
+.ct-report-row span:last-child { text-align: right; color: var(--ct-muted); }
+.ct-report-note { padding: 0 0 .2rem 1.6rem; font-size: .72rem; color: var(--ct-muted); }
+.ct-miss { background: rgba(225, 29, 72, .10); }  .ct-miss .ct-report-title { color: #e11d48; }
+.ct-warn { background: rgba(217, 119, 6, .12); }  .ct-warn .ct-report-title { color: #d97706; }
+.ct-ok   { background: rgba(5, 150, 105, .12); }  .ct-ok   .ct-report-title { color: #059669; }
+.ct-info { background: rgba(100, 116, 139, .10); }  .ct-info .ct-report-title { color: var(--ct-muted); }
+.ct-info .ct-report-icon { background: #64748b; }
+.ct-miss .ct-report-icon { background: #e11d48; }
+.ct-warn .ct-report-icon { background: #d97706; }
+.ct-ok   .ct-report-icon { background: #059669; }
 .ct-kcal-progress { margin: .55rem 0 .75rem; }
 .ct-chips { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; }
 .ct-chip { display: grid; grid-template-columns: 8px minmax(5.5rem, max-content) max-content minmax(0, 1fr);
@@ -213,10 +251,99 @@ def empty(text):
     st.markdown(f'<div class="ct-empty">{text}</div>', unsafe_allow_html=True)
 
 
+def _tick_color():
+  """Navy on a light page, white on a dark one -- the same theme check the
+  history charts use. The rows' own text is muted grey, so currentColor
+  would give a faint tick."""
+  try:
+    return "#ffffff" if st.context.theme.type == "dark" else "#0f172a"
+  except Exception:
+    return "#0f172a"
+
+
+def _tick(share):
+  """The floor tick at `share` (0-1) of the bar, or nothing."""
+  if share is None:
+    return ""
+  return (f'<span class="ct-progress-tick" style="left:{min(max(share, 0), 1) * 100:.1f}%;'
+          f'background:{_tick_color()}"></span>')
+
+
+def focus_card(label, value, detail, share, color_key, tick=None):
+  """One line in a card, styled like a line of the day hero, for the
+  Focused group sections. `share` (0-1) fills the bar; `tick` (0-1), if
+  given, marks the floor."""
+  width = min(max(share * 100, 0), 100)
+  color = MACRO_COLORS[color_key]
+  st.markdown(
+    '<div class="ct-hero"><div class="ct-chips">'
+    f'<div class="ct-chip"><i class="ct-dot" style="background:{color}"></i>'
+    f'<span>{label}</span><b>{value}</b>'
+    f'<span class="ct-chip-detail">{detail}</span>'
+    f'<div class="ct-progress"><span class="ct-progress-fill" '
+    f'style="width:{width:.1f}%;background:{color}"></span>{_tick(tick)}</div>'
+    '</div></div></div>',
+    unsafe_allow_html=True,
+  )
+
+
+REPORT_GROUPS = (
+  ("miss", "\u2715", "Missed the minimum"),
+  ("warn", "!", "Above minimum, short of goal"),
+  ("ok", "\u2713", "Goal reached"),
+  ("info", "i", "Details"),
+)
+
+
+def report_panel(title, score, score_color, sub, sub_good, rows, titles=None, notes=None):
+  """The report card shown under a tapped trend bar.
+
+  rows: [{"label", "kind" ('miss'|'warn'|'ok'), "value"}], drawn in one
+  soft box per kind. titles overrides a box's heading; notes adds a small
+  line under a box (e.g. the names of every factor that was met).
+  """
+  titles, notes = titles or {}, notes or {}
+  boxes = []
+  for kind, glyph, heading in REPORT_GROUPS:
+    group = [r for r in rows if r["kind"] == kind]
+    if not group and kind not in notes:
+      continue
+    body = "".join(
+      f'<div class="ct-report-row"><span>{html.escape(r["label"])}</span>'
+      f'<span>{html.escape(r["value"])}</span></div>' for r in group
+    )
+    if kind in notes:
+      body += f'<div class="ct-report-note">{html.escape(notes[kind])}</div>'
+    boxes.append(
+      f'<div class="ct-report-box ct-{kind}"><div class="ct-report-title">'
+      f'<span class="ct-report-icon">{glyph}</span>{html.escape(titles.get(kind, heading))}</div>{body}</div>'
+    )
+  sub_color = "#059669" if sub_good else "#e11d48"
+  st.markdown(
+    '<div class="ct-hero"><div class="ct-report-head">'
+    f'<b>{html.escape(title)}</b><span class="ct-report-score" style="color:{score_color}">{html.escape(score)}</span></div>'
+    f'<div class="ct-report-sub" style="color:{sub_color}">{html.escape(sub)}</div>'
+    + "".join(boxes) + '</div>',
+    unsafe_allow_html=True,
+  )
+
+
+def gut_card(gut):
+  """`gut` is analytics.gut.gut_score() for the 7 days ending on this day."""
+  labels = {part["key"]: part["label"].lower() for part in gut["parts"]}
+  detail = f"previous {gut['days']} days · weakest: " + ", ".join(
+    labels[key] for key in gut["weakest"]
+  )
+  tick = load_gut_config().get("tick")
+  focus_card("Gut score", f"{gut['score']:.1f}/10", detail, gut["score"] / 10, "gut",
+             tick=tick / 10 if tick else None)
+
+
 def day_hero(totals):
   """Show consumed amounts and remaining daily targets for key nutrients."""
   kcal = totals.get("calories", 0) or 0
   targets = {target["key"]: target for target in load_daily_targets()}
+  floors = load_floors()
 
   def amount(value, digits=0):
     formatted = f"{value:,.{digits}f}"
@@ -230,11 +357,12 @@ def day_hero(totals):
       return f"{amount(difference, 1)} {unit} left"
     return f"{amount(-difference, 1)} {unit} over {label}"
 
-  def progress_line(value, target, color, class_name="ct-progress"):
+  def progress_line(value, target, color, class_name="ct-progress", floor=None):
     percentage = min(max(value / target * 100, 0), 100) if target > 0 else 0
+    tick = _tick(floor / target) if floor and target > 0 else ""
     return (
       f'<div class="{class_name}"><span class="ct-progress-fill" '
-      f'style="width:{percentage:.1f}%;background:{color}"></span></div>'
+      f'style="width:{percentage:.1f}%;background:{color}"></span>{tick}</div>'
     )
 
   energy = {
@@ -258,7 +386,7 @@ def day_hero(totals):
       f'{MACRO_COLORS[key]}"></i><span>{LABEL[key]}</span>'
       f'<b>{value:.0f}{UNIT[key]}</b>'
       f'<span class="ct-chip-detail">{detail}{share}</span>'
-      f'{progress_line(value, target["value"], MACRO_COLORS[key])}</div>'
+      f'{progress_line(value, target["value"], MACRO_COLORS[key], floor=floors.get(key))}</div>'
     )
 
   polyunsaturated = totals.get("pufa", 0) or 0
@@ -277,7 +405,7 @@ def day_hero(totals):
     f'{MACRO_COLORS["good_fat"]}"></i><span>Good fat</span>'
     f'<b>{good_fat:.1f}g</b>'
     f'<span class="ct-chip-detail">{good_fat_detail}</span>'
-    f'{progress_line(good_fat, good_fat_target, MACRO_COLORS["good_fat"])}</div>'
+    f'{progress_line(good_fat, good_fat_target, MACRO_COLORS["good_fat"], floor=floors.get("good_fat"))}</div>'
   )
 
   saturated = totals.get("bad_fat", 0) or 0
@@ -303,7 +431,7 @@ def day_hero(totals):
     f'{MACRO_COLORS["fiber"]}"></i><span>{LABEL["fiber"]}</span>'
     f'<b>{fiber:.0f}{UNIT["fiber"]}</b>'
     f'<span class="ct-chip-detail">{fiber_detail}</span>'
-    f'{progress_line(fiber, fiber_target["value"], MACRO_COLORS["fiber"])}</div>'
+    f'{progress_line(fiber, fiber_target["value"], MACRO_COLORS["fiber"], floor=floors.get("fiber"))}</div>'
   )
 
   st.markdown(
@@ -311,7 +439,7 @@ def day_hero(totals):
     f'<div class="ct-hero-top"><div class="ct-kcal">{kcal:,.0f}</div>'
     f'<div class="ct-kcal-unit">kcal</div></div>'
     f'<div class="ct-kcal-meta">{calorie_detail}</div>'
-    f'{progress_line(kcal, calorie_target, MACRO_COLORS["calories"], "ct-progress ct-kcal-progress")}'
+    f'{progress_line(kcal, calorie_target, MACRO_COLORS["calories"], "ct-progress ct-kcal-progress", floor=floors.get("calories"))}'
     f'<div class="ct-chips">{"".join(chips)}</div>'
     '</div>',
     unsafe_allow_html=True,

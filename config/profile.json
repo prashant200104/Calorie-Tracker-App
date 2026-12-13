@@ -1,0 +1,16 @@
+{
+  "_about": "Personal details the Focused group checks use. Kept here, not in the database. Edit when they change.",
+  "sex": "male",
+  "age": 25,
+  "weight_kg": 77,
+  "height_cm": 182,
+  "body_fat_percent": 18.5,
+  "goal": "fat loss to 15% body fat",
+  "training_days_per_week": 6,
+  "sleep_hours": 6.5,
+  "alcohol_drinks_per_week": 0,
+
+  "_maintenance_about": "Calories that keep weight steady. If null it is estimated: resting energy (Mifflin-St Jeor) x activity_factor. 1.4 is a desk job; add about 0.05 per weekly training day. If your weight stays steady at some intake, put that number in maintenance_kcal instead -- it beats any formula.",
+  "activity_factor": 1.7,
+  "maintenance_kcal": 2500
+}

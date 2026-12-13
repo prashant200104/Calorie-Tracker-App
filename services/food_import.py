@@ -9,9 +9,13 @@ field or a string "12 g" from reaching the table.
 
 import json
 
+from analytics.gut import TAGS as GUT_TAGS
+from analytics.targets import absorption_groups
 from db.nutrients import COLUMN, FOOD_ATTRIBUTES, LABEL, NUTRIENTS, UNIT
 
 AMINO_COLUMN = "amino_acids_mg_per_100g"
+TAGS_COLUMN = "tags"
+GUT_GROUPS = ("legumes", "vegetables", "fruits", "nuts_seeds", "grains")
 TEXT_COLUMNS = {"name", "unit_name", "source", "notes"}
 NUMERIC_META = {"grams_per_unit"}
 
@@ -26,6 +30,7 @@ ALLOWED = (
         "source": "where the numbers came from: pack label, USDA, estimate",
         "notes": "caveats worth keeping",
         AMINO_COLUMN: "object of amino acid -> mg per 100 g (optional)",
+        TAGS_COLUMN: "gut and absorption tags (see the prompt)",
     }
 )
 
@@ -49,6 +54,17 @@ def schema_prompt(food_name=""):
         "- Prefer the pack label; otherwise USDA FoodData Central. Say which "
         "in `source`, and put any caveat in `notes`.",
         "- Reply with JSON only, no commentary. A JSON array adds several foods.",
+        "- Fill `tags` for the gut score and absorption:",
+        "    plants: the plant(s) the food is made from, singular and generic "
+        '("wheat", "chickpea", "mulberry"); [] for animal foods, oils, sugar and '
+        "protein isolates. Every wheat bread is just \"wheat\".",
+        f"    group: one of {', '.join(GUT_GROUPS)} -- only when plants is not empty.",
+        f"    tags: any of {', '.join(sorted(GUT_TAGS))} that clearly apply "
+        "(polyphenol = a rich source: berries, pomegranate, guava, apple, nuts, tea, coffee).",
+        "    serving_g: grams that make one full serving, only for polyphenol foods.",
+        "    fermented_servings_per_100g: live-culture servings per 100 g (plain curd = 1); "
+        "0 or leave out when cooked or not fermented.",
+        f"    absorption_group: one of {', '.join(absorption_groups())}.",
         "",
         "Fields (fill the values, keep the keys exactly):",
         "{",
@@ -64,6 +80,8 @@ def schema_prompt(food_name=""):
         '  "grams_per_unit": null,   // grams in one of those',
         '  "source": null,',
         '  "notes": null,',
+        '  "tags": {"plants": [], "group": null, "tags": [], "serving_g": null, '
+        '"fermented_servings_per_100g": null, "absorption_group": null},',
         f'  "name": "{_clean_name(target) if food_name.strip() else "snake_case_name"}"',
         "}",
     ]
@@ -94,6 +112,52 @@ def _number(column, value):
     return number
 
 
+def _clean_tags(value):
+    """The `tags` object, checked against the allowed vocabulary. Anything
+    unknown is rejected with a message, so a model's invention never lands in
+    the table. Marked reviewed: someone (or a model) has now looked at it."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            raise ImportError_("tags: not valid JSON")
+    if not isinstance(value, dict):
+        raise ImportError_("tags: expected an object")
+    allowed = {"plants", "group", "tags", "serving_g", "fermented_servings_per_100g",
+               "absorption_group", "reviewed"}
+    unknown = set(value) - allowed
+    if unknown:
+        raise ImportError_(f"tags: unknown keys {sorted(unknown)}")
+    clean = {"reviewed": True}
+    plants = value.get("plants") or []
+    if not isinstance(plants, list) or not all(isinstance(p, str) and p.strip() for p in plants):
+        raise ImportError_("tags.plants: expected a list of plant names")
+    if plants:
+        clean["plants"] = [p.strip().lower() for p in plants]
+    group = value.get("group")
+    if group:
+        if group not in GUT_GROUPS:
+            raise ImportError_(f"tags.group: {group!r} is not one of {', '.join(GUT_GROUPS)}")
+        clean["group"] = group
+    kinds = value.get("tags") or []
+    if not isinstance(kinds, list) or set(kinds) - GUT_TAGS:
+        raise ImportError_(f"tags.tags: use only {', '.join(sorted(GUT_TAGS))}")
+    if kinds:
+        clean["tags"] = sorted(set(kinds))
+    for key in ("serving_g", "fermented_servings_per_100g"):
+        if value.get(key) not in (None, ""):
+            number = _number(f"tags.{key}", value[key])
+            if number > 0:
+                clean[key] = number
+    absorption = value.get("absorption_group")
+    if absorption:
+        if absorption not in absorption_groups():
+            raise ImportError_(f"tags.absorption_group: {absorption!r} is not one of "
+                               f"{', '.join(absorption_groups())}")
+        clean["absorption_group"] = absorption
+    return clean
+
+
 def _clean_name(value):
     return str(value).strip().lower().replace(" ", "_")
 
@@ -114,7 +178,9 @@ def parse_one(raw):
         if value is None or (isinstance(value, str) and not value.strip()):
             continue  # not known: leave the column NULL
 
-        if column == AMINO_COLUMN:
+        if column == TAGS_COLUMN:
+            row[column] = _clean_tags(value)
+        elif column == AMINO_COLUMN:
             if isinstance(value, str):
                 try:
                     value = json.loads(value)

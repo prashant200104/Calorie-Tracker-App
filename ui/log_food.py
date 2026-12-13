@@ -5,7 +5,7 @@ import streamlit as st
 from services import cache
 from services.logs import add_log
 from services.recipes import item_grams, log_recipe, sorted_items
-from ui.nutrition_preview import pretty, show_preview, unit_label, unit_step
+from ui.nutrition_preview import meal_amount_input, pretty, show_preview, unit_label, unit_step
 from ui.quick_log import load_suggestions, refresh
 
 
@@ -72,17 +72,13 @@ def render_meal(selected_date, recipes):
             if previous and not previous["in_grams"]
             else float(item["quantity"])
         )
-        quantity = st.number_input(
-            f"{pretty(food['name'])} — {unit_text}s",
-            min_value=0.0,
-            value=float(default),
-            step=1.0 if item["unit"] == "unit" else 10.0,
-            key=f"recipe_item_{item['id']}",
+        quantity = meal_amount_input(
+            recipe, item, pretty(food["name"]), unit_text, default,
+            f"recipe_item_{item['id']}",
         )
         overrides[item["id"]] = quantity
 
-        if quantity <= 0:
-            invalid = True
+        if quantity <= 0:  # 0 = leave this ingredient out this time
             continue
 
         try:
@@ -100,7 +96,7 @@ def render_meal(selected_date, recipes):
     show_notes(recipe)
 
     if st.button(f"Log {pretty(recipe['name'])}", type="primary",
-                 use_container_width=True, disabled=invalid):
+                 use_container_width=True, disabled=invalid or not parts):
         try:
             log_recipe(date=selected_date, recipe=recipe, overrides=overrides)
         except Exception as e:

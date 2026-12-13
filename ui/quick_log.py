@@ -14,7 +14,7 @@ import streamlit as st
 from services import cache
 from services.logs import add_log
 from services.recipes import item_grams, log_recipe, sorted_items
-from ui.nutrition_preview import pretty, show_preview, unit_label, unit_step
+from ui.nutrition_preview import meal_amount_input, pretty, show_preview, unit_label, unit_step
 
 COLUMNS = 2
 TARGET_KEY = "quick_log_target"
@@ -135,17 +135,13 @@ def _recipe_body(item, selected_date):
         food = ri["foods"]
         unit = "g" if ri["unit"] == "g" else unit_label(food.get("unit_name"))
 
-        quantity = st.number_input(
-            f"{pretty(food['name'])} ({unit})",
-            min_value=0.0,
-            value=float(previous.get(ri["id"], ri["quantity"])),
-            step=1.0 if ri["unit"] == "unit" else 10.0,
-            key=f"dlg_item_{ri['id']}",
+        quantity = meal_amount_input(
+            recipe, ri, pretty(food["name"]), unit,
+            previous.get(ri["id"], ri["quantity"]), f"dlg_item_{ri['id']}",
         )
         overrides[ri["id"]] = quantity
 
-        if quantity <= 0:
-            invalid = True
+        if quantity <= 0:  # 0 = leave this ingredient out this time
             continue
 
         try:
@@ -173,11 +169,28 @@ def _food_body(item, selected_date):
     grams_per_unit = food.get("grams_per_unit")
     by_grams = item["in_grams"] or not grams_per_unit
 
+    # Same switch as the full form: a food with a unit can still be weighed.
+    # The default carries over, so 2 eggs becomes 100 g, not a blank box.
+    # A unit of exactly 1 g (sunlight minutes) has no separate weight to offer.
+    if grams_per_unit and float(grams_per_unit) != 1:
+        by_grams = st.toggle(
+            "Log by weight instead",
+            value=item["in_grams"],
+            key=f"dlg_by_weight_{item['id']}",
+        )
+
+    default = float(item["default_quantity"])
+    if grams_per_unit and by_grams != item["in_grams"]:
+        default = (
+            default * float(grams_per_unit) if by_grams
+            else round(default / float(grams_per_unit), 2)
+        )
+
     if by_grams:
         grams = st.number_input(
             "Grams",
             min_value=0.0,
-            value=float(item["default_quantity"]),
+            value=default,
             step=10.0,
             key=f"dlg_grams_{item['id']}",
         )
@@ -188,7 +201,7 @@ def _food_body(item, selected_date):
         quantity = st.number_input(
             f"How many {unit}s?",
             min_value=0.0,
-            value=float(item["default_quantity"]),
+            value=default,
             step=unit_step(grams_per_unit),
             key=f"dlg_units_{item['id']}_{unit}",
         )

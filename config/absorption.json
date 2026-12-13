@@ -1,0 +1,24 @@
+{
+  "_about": "How much of a nutrient the body can absorb from each kind of food, at the GOOD end of the normal range (healthy young adult, sensible pairing such as vitamin C with plant iron). The food itself still sets a ceiling: plant iron is held back by phytate, spinach calcium by oxalate, egg B12 binds poorly. Only nutrients whose absorption really depends on the food are listed; for the rest the label amount is used. Their targets in daily_targets.json are the matching ABSORBED requirement (e.g. iron ~1.4 mg absorbed, not 19 mg eaten), so absorption is never counted twice. Approximate values from standard nutrition references; refine freely. Which group each food belongs to is stored on the food in the database (foods.tags absorption_group); an untagged food uses each nutrient's default.",
+  "nutrients": {
+    "iron": {
+      "default": 0.10,
+      "groups": {"dairy": 0.10, "eggs": 0.05, "legumes": 0.08, "nuts_seeds": 0.08, "grains": 0.08,
+                 "leafy_greens": 0.05, "vegetables": 0.10, "fruits": 0.15, "plant_protein": 0.08}
+    },
+    "zinc": {
+      "default": 0.30,
+      "groups": {"dairy": 0.45, "eggs": 0.40, "legumes": 0.25, "nuts_seeds": 0.20, "grains": 0.25,
+                 "plant_protein": 0.25}
+    },
+    "calcium": {
+      "default": 0.30,
+      "groups": {"dairy": 0.32, "legumes": 0.20, "nuts_seeds": 0.20, "grains": 0.25,
+                 "leafy_greens": 0.05, "vegetables": 0.50}
+    },
+    "vitamin_b12": {
+      "default": 0.50,
+      "groups": {"dairy": 0.55, "eggs": 0.10}
+    }
+  }
+}

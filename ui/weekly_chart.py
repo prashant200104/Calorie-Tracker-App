@@ -88,14 +88,28 @@ def _day_axis(order, label_values=None):
     )
 
 
+PICK = "pick"
+
+
+def _picked(key, field):
+    """The bar last tapped on chart `key`, from its saved selection, or None."""
+    try:
+        points = st.session_state[key]["selection"][PICK]
+        return points[0][field] if points else None
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
 def _calorie_chart(df, order, mode, span, label_values=None, point_size=60):
+    """Calories per day. One plain layer so a day can be tapped (Streamlit
+    only supports tapping single-layer charts): the goal is a grid line,
+    named in the title, rather than a separately drawn rule."""
     colors = SERIES[mode]
     goal = _goal("calories")
-
-    # The overlay point needs its own colour; mark_line's does not reach it.
-    line = alt.Chart(df).mark_line(
+    chart = alt.Chart(df).mark_line(
         strokeWidth=2,
         color=colors["calories"],
+        # The overlay point needs its own colour; mark_line's does not reach it.
         point=alt.OverlayMarkDef(
             size=point_size, color=colors["calories"], fill=colors["calories"]
         ),
@@ -106,85 +120,56 @@ def _calorie_chart(df, order, mode, span, label_values=None, point_size=60):
             alt.Tooltip("date:T", title="Day", format="%a %d %b"),
             alt.Tooltip("calories:Q", title="Calories", format=",.0f"),
         ],
+    ).add_params(
+        alt.selection_point(name=PICK, fields=["iso"], on="click", nearest=True)
+    ).properties(
+        height=170,
+        title=f"Calories (kcal) · {span}" + (f" · goal {goal:,.0f}" if goal else "") + " · tap a day",
     )
-    layers = [line]
-
-    if goal:
-        goal_df = pd.DataFrame({"goal": [goal]})
-        rule = alt.Chart(goal_df).mark_rule(
-            color=MUTED[mode], strokeDash=[4, 4], strokeWidth=1
-        ).encode(y="goal:Q")
-        # Pinned to the left edge: the chart width is the container's, so
-        # anything anchored to the right drifts.
-        label = alt.Chart(goal_df).mark_text(
-            align="left", baseline="bottom", dx=2, dy=-3,
-            color=MUTED[mode], fontSize=10,
-        ).encode(
-            x=alt.value(0), y="goal:Q", text=alt.value(f"goal {goal:,.0f}")
-        )
-        layers += [rule, label]
-
-    return _axes(
-        alt.layer(*layers).properties(
-            height=170, title=f"Calories (kcal) · {span}"
-        ),
-        mode,
-    )
+    return _axes(chart, mode)
 
 
 def _macro_chart(df, order, mode, span, label_values=None, point_size=60):
+    """Protein, carbs and fat per day, one plain layer (tappable); the
+    legend above names the lines."""
     colors = SERIES[mode]
     long_df = df.melt(
-        id_vars=["date", "day"], value_vars=MACRO_KEYS,
+        id_vars=["date", "day", "iso"], value_vars=MACRO_KEYS,
         var_name="macro", value_name="grams",
     )
     long_df["macro"] = long_df["macro"].map(MACRO_LABELS)
 
     macro_order = [MACRO_LABELS[k] for k in MACRO_KEYS]
     scale = alt.Scale(domain=macro_order, range=[colors[k] for k in MACRO_KEYS])
-    color = alt.Color("macro:N", scale=scale, legend=alt.Legend(title=None))
-
-    base = alt.Chart(long_df)
-    lines = base.mark_line(
+    chart = alt.Chart(long_df).mark_line(
         strokeWidth=2, point=alt.OverlayMarkDef(size=point_size)
     ).encode(
         x=_day_axis(order, label_values),
         y=alt.Y("grams:Q", title=None, axis=alt.Axis(tickCount=4)),
-        color=color,
+        color=alt.Color("macro:N", scale=scale, legend=alt.Legend(title=None)),
         tooltip=[
             alt.Tooltip("date:T", title="Day", format="%a %d %b"),
             alt.Tooltip("macro:N", title="Macro"),
             alt.Tooltip("grams:Q", title="Grams", format=",.1f"),
         ],
-    )
-
-    # Each series named at its own last point, so the legend is never the
-    # only thing telling them apart.
-    last_day = long_df["date"].max()
-    labels = alt.Chart(long_df[long_df["date"] == last_day]).mark_text(
-        align="left", baseline="middle", dx=6, fontSize=10, color=INK[mode],
-    ).encode(x=_day_axis(order, label_values), y="grams:Q", text="macro:N")
-
-    return _axes(
-        alt.layer(lines, labels).properties(
-            height=170,
-            title=f"Protein · carbs · fat (g) · {span}",
-            padding={"left": 0, "top": 0, "bottom": 0, "right": 44},
-        ).resolve_scale(color="shared"),
-        mode,
-    )
+    ).add_params(
+        alt.selection_point(name=PICK, fields=["iso"], on="click", nearest=True)
+    ).properties(height=170, title=f"Protein · carbs · fat (g) · {span} · tap a day")
+    return _axes(chart, mode)
 
 
-def render_charts(daily_df):
+def render_charts(daily_df, calorie_key, macro_key):
     """daily_df: one row per logged day, as analytics.totals returns it.
 
     Works for a week or a month: past a fortnight the labels thin out and the
     point markers shrink, so a long window stays readable at phone width.
+    Returns the ISO day tapped on each chart (or None): (calories, macros).
     """
     df = daily_df.copy()
     df["date"] = pd.to_datetime(df["date"])
     df = df.sort_values("date")
     df["day"] = df["date"].dt.strftime("%-d")
+    df["iso"] = df["date"].dt.strftime("%Y-%m-%d")
     order = list(df["day"])
     span = f"{df['date'].iloc[0]:%-d %b} – {df['date'].iloc[-1]:%-d %b}"
     mode = _mode()
@@ -195,11 +180,96 @@ def render_charts(daily_df):
     else:
         label_values, point_size = None, 60
 
-    st.altair_chart(
-        _calorie_chart(df, order, mode, span, label_values, point_size),
-        use_container_width=True,
-    )
-    st.altair_chart(
-        _macro_chart(df, order, mode, span, label_values, point_size),
-        use_container_width=True,
-    )
+    days = set(df["iso"])
+    picks = []
+    for build, key in ((_calorie_chart, calorie_key), (_macro_chart, macro_key)):
+        picked = _picked(key, "iso")
+        st.altair_chart(
+            build(df, order, mode, span, label_values, point_size),
+            use_container_width=True, key=key, on_select="rerun",
+        )
+        picks.append(picked if picked in days else None)
+    return tuple(picks)
+
+
+def render_sugar_chart(daily, limit, key):
+    """Added sugar per logged day as bars; red = over the daily limit.
+
+    daily: [(ISO date, grams)] for logged days, oldest first. Tapping a bar
+    picks that day (the others fade); returns the picked ISO date, or None
+    when nothing is picked. One plain layer on purpose:
+    Streamlit only supports tapping single-layer charts, so the limit is a
+    grid line (the axis steps in limit-sized jumps) rather than a drawn rule.
+    """
+    if not daily:
+        return None
+    mode = _mode()
+    df = pd.DataFrame(daily, columns=["iso", "grams"])
+    picked = _picked(key, "iso")
+    if picked not in set(df["iso"]):
+        picked = None
+    df["sel"] = (df["iso"] == picked) if picked else True
+    df["date"] = pd.to_datetime(df["iso"])
+    df["day"] = df["date"].dt.strftime("%-d")
+    df["over"] = df["grams"] > limit
+    order = list(df["day"])
+    label_values = sorted(set(order[::5] + order[-1:]), key=order.index) if len(order) > 14 else None
+    span = f"{df['date'].iloc[0]:%-d %b} – {df['date'].iloc[-1]:%-d %b}"
+    under = "#64748b" if mode == "light" else "#94a3b8"
+    step = float(limit) if limit else 10.0
+    top = max(float(df["grams"].max()), step)
+    ticks = [round(step * i, 1) for i in range(int(top // step) + 2)]
+
+    chart = alt.Chart(df).mark_bar(cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
+        x=_day_axis(order, label_values),
+        y=alt.Y("grams:Q", title=None, axis=alt.Axis(values=ticks)),
+        color=alt.condition("datum.over", alt.value("#dc2626"), alt.value(under)),
+        opacity=alt.condition("datum.sel", alt.value(1), alt.value(0.35)),
+        tooltip=[
+            alt.Tooltip("date:T", title="Day", format="%a %d %b"),
+            alt.Tooltip("grams:Q", title="Added sugar (g)", format=",.1f"),
+        ],
+    ).add_params(
+        alt.selection_point(name=PICK, fields=["iso"], on="click")
+    ).properties(height=160, title=f"Added sugar (g) · {span} · red = over {limit:g} g · tap a day")
+
+    st.altair_chart(_axes(chart, mode), use_container_width=True, key=key, on_select="rerun")
+    return picked
+
+
+def render_weekly_scores(weeks, color, title, key):
+    """A score out of 10 per week, as bars on a fixed 0-10 scale.
+
+    weeks: [(week start label, score)] oldest first. The scale never zooms,
+    so a steady high score looks steady and high rather than jumpy. Each
+    week's score sits under its date. Tapping a bar picks that week (the
+    others fade); returns the picked label, or None when nothing is picked.
+    One plain layer on purpose: Streamlit only supports tapping single-layer
+    charts.
+    """
+    if not weeks:
+        st.caption("Not enough logged days yet for a weekly trend.")
+        return None
+    mode = _mode()
+    df = pd.DataFrame(weeks, columns=["week", "score"])
+    picked = _picked(key, "week")
+    if picked not in set(df["week"]):
+        picked = None
+    df["sel"] = (df["week"] == picked) if picked else True
+    df["axis"] = df["week"] + "|" + df["score"].map(lambda v: f"{v:.1f}")
+
+    chart = alt.Chart(df).mark_bar(color=color, cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
+        x=alt.X("axis:O", sort=list(df["axis"]), title=None,
+                axis=alt.Axis(labelAngle=0, tickSize=0, labelPadding=6,
+                              labelExpr="split(datum.label, '|')")),
+        y=alt.Y("score:Q", title=None, scale=alt.Scale(domain=[0, 10]),
+                axis=alt.Axis(values=[0, 2, 4, 6, 8, 10])),
+        opacity=alt.condition("datum.sel", alt.value(1), alt.value(0.35)),
+        tooltip=[alt.Tooltip("week:N", title="Week starting"),
+                 alt.Tooltip("score:Q", title="Score", format=".1f")],
+    ).add_params(
+        alt.selection_point(name=PICK, fields=["week"], on="click")
+    ).properties(height=170, title=f"{title} · each bar = one week · tap a week")
+
+    st.altair_chart(_axes(chart, mode), use_container_width=True, key=key, on_select="rerun")
+    return picked

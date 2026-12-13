@@ -1,4 +1,5 @@
-"""Settings: choose what appears in the quick-log grid, and add foods.
+"""Settings: choose what appears in the quick-log grid, add foods, and check
+which foods are missing tags or nutrient values.
 
 Everything that is not logging lives here, so the logging screen stays a
 single thumb-reachable surface.
@@ -6,6 +7,7 @@ single thumb-reachable surface.
 
 import streamlit as st
 
+from db.nutrients import COLUMN, KEYS
 from services import cache
 from services.picks import pick_food, pick_recipe, unpick
 from ui.add_food import render_add_food
@@ -16,7 +18,7 @@ from ui.quick_log import refresh, refresh_button
 def render_settings():
     section = st.segmented_control(
         "Settings section",
-        ["Quick-log grid", "Add food"],
+        ["Quick-log grid", "Add food", "Food check"],
         default="Quick-log grid",
         label_visibility="collapsed",
         key="settings_section",
@@ -24,6 +26,8 @@ def render_settings():
 
     if section == "Add food":
         render_add_food()
+    elif section == "Food check":
+        render_food_check()
     else:
         render_grid_picker()
 
@@ -128,3 +132,45 @@ def _toggle(action, message):
     refresh()
     st.toast(message, icon="✅")
     st.rerun()
+
+
+# The nutrients every food should have; missing any of these skews the main card.
+BASICS = ("calories", "protein", "carbs", "fat", "fiber", "sugar", "added_sugar")
+
+
+def render_food_check():
+    """Foods that are not tagged for the gut score / absorption, or that are
+    missing nutrient values -- so a gap is visible instead of silently
+    counting as zero. Fix one by re-importing it in Add food (same name
+    updates it in place)."""
+    try:
+        foods = cache.foods()
+    except Exception as e:
+        st.error(f"Couldn't load foods: {e}")
+        return
+
+    rows = []
+    for food in foods:
+        basics = [k for k in BASICS if food.get(COLUMN[k]) is None]
+        others = sum(1 for k in KEYS if k not in BASICS and food.get(COLUMN[k]) is None)
+        tagged = bool(food.get("tags"))
+        if basics or others or not tagged:
+            rows.append({
+                "Food": pretty(food["name"]),
+                "Tagged": "yes" if tagged else "NO",
+                "Missing basics": ", ".join(basics) or "-",
+                "Other nutrients missing": f"{others} of {len(KEYS) - len(BASICS)}",
+                "_sort": (tagged, -len(basics), -others),
+            })
+
+    untagged = sum(r["Tagged"] == "NO" for r in rows)
+    st.caption(
+        f"{len(foods)} foods · {untagged} not tagged · "
+        f"{sum(r['Missing basics'] != '-' for r in rows)} missing a basic nutrient. "
+        "To fix one, paste its corrected JSON in Add food (same name updates it)."
+    )
+    if not rows:
+        st.success("Every food is tagged and has all its nutrient values.")
+        return
+    rows.sort(key=lambda r: r.pop("_sort"))
+    st.dataframe(rows, hide_index=True, use_container_width=True)

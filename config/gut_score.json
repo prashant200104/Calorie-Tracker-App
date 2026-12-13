@@ -1,0 +1,62 @@
+{
+  "_about": "Gut score: how gut-friendly the last 7 logged days were, out of 10. Each part's curve maps a measure to a share of its points (straight lines between the [x, share] corners). Fiber and added sugar are measured against config/daily_targets.json, so their x values are multiples of that target. Only added sugar takes points away.",
+  "window_days": 7,
+  "_minimum_about": "minimum on each part: the guideline floor (fiber g a day, plants a week, fermented servings a day, days a week for the rest), used by the tick and the weekly report.",
+  "_tick_about": "Tick on the gut score bar: the score you get with every part exactly at its guideline minimum (fiber 25 g WHO, 10 plants a week, 1 fermented serving a day, legumes ~3 days a week, whole grains daily, polyphenol foods 3 days a week, sugar at its limit).",
+  "tick": 6.5,
+  "parts": [
+    {"key": "fiber", "label": "Fiber", "points": 2.5, "minimum": 25, "measure": "avg_fiber_g",
+     "relative_to_target": "fiber", "curve": [[0, 0], [0.714, 0.7], [1, 1]]},
+    {"key": "plants", "label": "Plant variety", "points": 2.5, "minimum": 10, "measure": "distinct_plants",
+     "curve": [[0, 0], [10, 0.5], [20, 0.8], [30, 1]]},
+    {"key": "fermented", "label": "Fermented food", "points": 2, "minimum": 1, "measure": "avg_fermented_servings",
+     "curve": [[0, 0], [1, 0.65], [2, 1]]},
+    {"key": "legumes", "label": "Legumes", "points": 1, "minimum": 3, "measure": "avg_day_credit:legume",
+     "curve": [[0, 0], [0.7, 1]]},
+    {"key": "whole_grains", "label": "Whole grains", "points": 1, "minimum": 5, "measure": "avg_day_credit:whole_grain",
+     "curve": [[0, 0], [0.7, 1]]},
+    {"key": "polyphenols", "label": "Polyphenol foods", "points": 1, "minimum": 3, "measure": "avg_day_credit:polyphenol",
+     "curve": [[0, 0], [0.7, 1]]}
+  ],
+  "penalty": {"key": "added_sugar", "label": "Added sugar", "points": 1, "measure": "avg_added_sugar_g",
+              "relative_to_target": "added_sugar", "curve": [[1, 0], [2, 1]]},
+
+  "_advice_about": "What the Recommendations dropdown tells you to eat. fiber_foods: [food name, label]; grams are worked out from the fiber gap and that food's fiber per 100 g. portions: one serving that earns the day. grams_per_serving: how much plain curd makes one fermented serving.",
+  "advice": {
+    "fiber_foods": [
+      ["roasted_chana_with_chilka", "roasted chana"],
+      ["chia_seeds", "chia seeds"],
+      ["oats", "oats"],
+      ["guava_white_medium", "guava"]
+    ],
+    "fermented": {"food": "plain curd", "grams_per_serving": 100, "or": "a glass of chaas"},
+    "legumes": ["roasted chana 30 g", "dal 30 g dry (1 cooked bowl)", "moong sprouts 50 g", "rajma or chole 30 g dry", "tofu 100 g"],
+    "whole_grains": ["oats 40 g", "2 slices wholewheat bread", "1-2 ragi, jowar or bajra roti (40 g flour)"],
+    "polyphenols": ["pomegranate 100 g", "1 guava", "1 apple", "walnuts 15 g (4 halves)", "almonds 20 g (about 15)", "1 cup of tea or coffee"],
+    "plants": "one normal serving each: a fruit, a cup of vegetables, or a spoon of seeds",
+    "_plan_about": "Everyday portions the plan tries, as [food name, grams, how to say it]. Each is tested by adding it to every logged day of the window and re-scoring; the plan keeps the ones that raise the score most.",
+    "plan_foods": [
+      ["roasted_chana_with_chilka", 30, "roasted chana 30 g"],
+      ["peanuts", 30, "peanuts 30 g"],
+      ["milky_mist_briyas_tofu", 100, "tofu 100 g"],
+      ["idli_medium_size", 76, "2 idli"],
+      ["oats", 40, "oats 40 g"],
+      ["walnuts", 15, "walnuts 15 g (4 halves)"],
+      ["almonds", 20, "almonds 20 g (about 15)"],
+      ["pumpkin_seeds", 15, "pumpkin seeds 15 g"],
+      ["apple", 150, "1 apple"],
+      ["guava_white_medium", 100, "1 guava"],
+      ["pomegranate_peeled", 100, "pomegranate 100 g"],
+      ["kiwi", 70, "1 kiwi"],
+      ["orange", 130, "1 orange"],
+      ["banana", 118, "1 banana"],
+      ["carrot", 100, "1 carrot"],
+      ["spinach", 60, "2 cups spinach"],
+      ["broccoli", 90, "1 cup broccoli"],
+      ["sweet_potato", 150, "1 sweet potato"],
+      ["tomato", 120, "1 tomato"],
+      ["curd_plain", 100, "curd 100 g"],
+      ["tea_brewed", 150, "1 cup of tea"]
+    ]
+  }
+}

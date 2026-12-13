@@ -14,7 +14,7 @@ from analytics.totals import sum_parts
 from db.nutrients import GROUPS, KEYS_IN_GROUP
 from services.logs import remove_log, set_log_grams
 from services.recipes import delete_meal, meal_quantities, sorted_items, update_meal
-from ui.nutrition_preview import pretty, unit_label, unit_step
+from ui.nutrition_preview import meal_amount_input, pretty, unit_label, unit_step
 from ui.quick_log import refresh
 from ui.theme import empty, nutrient_chips
 
@@ -175,21 +175,19 @@ def _meal_controls(entry, selected_date):
     current = meal_quantities(recipe, rows)
 
     overrides = {}
-    invalid = False
 
     for item in sorted_items(recipe):
         food = item["foods"]
         unit = "g" if item["unit"] == "g" else unit_label(food.get("unit_name"))
-        quantity = st.number_input(
-            f"{pretty(food['name'])} ({unit})",
-            min_value=0.0,
-            value=float(current.get(item["id"], item["quantity"])),
-            step=1.0 if item["unit"] == "unit" else 10.0,
-            key=f"edit_meal_{recipe['id']}_{item['id']}",
+        quantity = meal_amount_input(
+            recipe, item, pretty(food["name"]), unit,
+            current.get(item["id"], item["quantity"]),
+            f"edit_meal_{recipe['id']}_{item['id']}",
         )
         overrides[item["id"]] = quantity
-        if quantity <= 0:
-            invalid = True
+
+    # 0 leaves an ingredient out; at least one must stay.
+    invalid = all(q <= 0 for q in overrides.values())
 
     changed = any(
         abs(overrides.get(k, v) - v) > 1e-9 for k, v in current.items()

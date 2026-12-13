@@ -55,19 +55,26 @@ def resolve_quantities(recipe, overrides=None):
     the person cooking knows that. `is_variable` no longer gates this -- it
     just marks the ingredient the meal is named for, used for the short
     "3 egg" label on the entry row and the tile.
+
+    A quantity of 0 leaves that ingredient out this time (tea without sugar,
+    an omelette without onion). At least one ingredient must remain.
     """
     overrides = overrides or {}
     resolved = []
 
     for item in sorted_items(recipe):
         quantity = float(overrides.get(item["id"], item["quantity"]))
-        if quantity <= 0:
+        if quantity < 0:
             raise ValueError(
-                f"{item['foods']['name']}: quantity must be greater than 0"
+                f"{item['foods']['name']}: quantity cannot be negative"
             )
+        if quantity == 0:
+            continue
 
         resolved.append((item, quantity, item_grams(item, quantity)))
 
+    if not resolved:
+        raise ValueError(f"{recipe['name']}: every ingredient is 0, nothing to log")
     return resolved
 
 
@@ -102,7 +109,9 @@ def meal_quantities(recipe, rows):
     for item in sorted_items(recipe):
         grams = grams_by_food.get(item["food_id"])
         if grams is None:
-            quantities[item["id"]] = float(item["quantity"])
+            # Logged meal without this ingredient: it was left out (0), so
+            # the edit dialog must not quietly add it back.
+            quantities[item["id"]] = 0.0 if rows else float(item["quantity"])
         elif item["unit"] == "g":
             quantities[item["id"]] = grams
         else:

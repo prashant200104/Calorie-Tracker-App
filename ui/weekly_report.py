@@ -62,7 +62,7 @@ def _targets_line():
     parts = []
     for key, name, _digits in MACROS:
         target = by_key.get(key)
-        if not target:
+        if not target or target["mode"] == "info":
             continue
         value = _amount(float(target["value"]), 1)
         if target["mode"] == "goal":
