@@ -140,7 +140,7 @@ def render_json_import():
             st.caption(f"Source: {row['source']}")
 
     label = f"Save {len(rows)} food{'s' if len(rows) != 1 else ''}"
-    if st.button(label, type="primary", use_container_width=True, key="import_save"):
+    if st.button(label, type="primary", width="stretch", key="import_save"):
         saved = []
         for row in rows:
             try:

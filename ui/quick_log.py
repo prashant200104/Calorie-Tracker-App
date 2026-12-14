@@ -36,7 +36,7 @@ def refresh_button(key="refresh_data"):
     itself -- without this the screen quietly disagrees with the database
     until the TTL lapses.
     """
-    if st.button("Refresh from database", use_container_width=True, key=key):
+    if st.button("Refresh from database", width="stretch", key=key):
         refresh()
         st.toast("Reloaded from the database", icon="🔄")
         st.rerun()
@@ -96,7 +96,7 @@ def _render_tile(item, selected_date):
     if st.button(
         label,
         key=f"quick_{item['kind']}_{item['id']}",
-        use_container_width=True,
+        width="stretch",
         help=(
             f"Log {amount}{suffix} — logged {item['times']}× recently"
             if item["times"] else f"Log {amount}{suffix}"
@@ -225,7 +225,7 @@ def _food_body(item, selected_date):
 def _actions(disabled, on_log, label):
     col1, col2 = st.columns([2, 1])
 
-    if col1.button("Log it", type="primary", use_container_width=True,
+    if col1.button("Log it", type="primary", width="stretch",
                    disabled=disabled, key="dlg_confirm"):
         try:
             on_log()
@@ -237,7 +237,7 @@ def _actions(disabled, on_log, label):
         st.toast(f"Logged {label}", icon="✅")
         st.rerun(scope="app")
 
-    if col2.button("Cancel", use_container_width=True, key="dlg_cancel"):
+    if col2.button("Cancel", width="stretch", key="dlg_cancel"):
         _close()
         # App scope, not fragment: a dialog belongs to the page, so a
         # fragment-scoped rerun drops the target but leaves the modal open.

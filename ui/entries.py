@@ -120,7 +120,7 @@ def _render_row(entry):
         f"{entry['amount']}  ·  {n['calories']:.0f} kcal  ·  "
         f"{n['protein']:.0f}g protein"
     )
-    if st.button(label, key=f"entry_{entry['key']}", use_container_width=True):
+    if st.button(label, key=f"entry_{entry['key']}", width="stretch"):
         st.session_state[TARGET_KEY] = entry["key"]
 
 
@@ -237,9 +237,9 @@ def _food_controls(entry):
 def _actions(key, save_disabled, on_save, on_delete, label):
     col1, col2 = st.columns([2, 1])
 
-    if col1.button("Save", type="primary", use_container_width=True,
+    if col1.button("Save", type="primary", width="stretch",
                    disabled=save_disabled, key=f"save_{key}"):
         _apply(on_save, f"Updated {label}")
 
-    if col2.button("Delete", use_container_width=True, key=f"del_{key}"):
+    if col2.button("Delete", width="stretch", key=f"del_{key}"):
         _apply(on_delete, f"Deleted {label}")

@@ -96,7 +96,7 @@ def render_meal(selected_date, recipes):
     show_notes(recipe)
 
     if st.button(f"Log {pretty(recipe['name'])}", type="primary",
-                 use_container_width=True, disabled=invalid or not parts):
+                 width="stretch", disabled=invalid or not parts):
         try:
             log_recipe(date=selected_date, recipe=recipe, overrides=overrides)
         except Exception as e:
@@ -189,7 +189,7 @@ def render_single_food(selected_date):
 
     show_notes(food)
 
-    if st.button("Log it", type="primary", use_container_width=True):
+    if st.button("Log it", type="primary", width="stretch"):
         if not effective_grams:
             st.error("Amount must be greater than 0")
             return

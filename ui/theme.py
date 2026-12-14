@@ -81,7 +81,16 @@ div[class*="st-key-nav_settings"] button {
   font-size: .82rem;
 }
 @media (max-width: 640px) {
-  .block-container { padding-left: 1rem !important; padding-right: 1rem !important; }
+  /* Phone width is scarce: every nested box used to take ~16px a side, so a
+     card three dropdowns deep kept only ~60% of the screen. Slimmer page
+     edges and dropdown padding, and cards that sit inside a dropdown drop
+     their own box (the dropdown already is one). */
+  .block-container { padding-left: .6rem !important; padding-right: .6rem !important; }
+  [data-testid="stExpanderDetails"] { padding-left: .4rem !important; padding-right: .4rem !important; }
+  [data-testid="stExpanderDetails"] .ct-hero {
+    border: 0; box-shadow: none; background: transparent; border-radius: 0;
+    padding: .25rem 0; margin: .1rem 0 .4rem;
+  }
   [class*="st-key-ctheader"] [data-testid="stHorizontalBlock"] {
     display: grid !important;
     grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr) !important;

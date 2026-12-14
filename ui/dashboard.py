@@ -1,3 +1,4 @@
+import inspect
 import math
 from datetime import date, timedelta
 
@@ -40,7 +41,7 @@ def render_dashboard():
                 "Log",
                 type="primary" if tab == "Log" else "secondary",
                 key="nav_log",
-                use_container_width=True,
+                width="stretch",
             ):
                 st.session_state[NAV_KEY] = "Log"
                 st.rerun()
@@ -48,7 +49,7 @@ def render_dashboard():
                 "Settings",
                 type="primary" if tab == "Settings" else "secondary",
                 key="nav_settings",
-                use_container_width=True,
+                width="stretch",
             ):
                 st.session_state[NAV_KEY] = "Settings"
                 st.rerun()
@@ -62,7 +63,7 @@ def render_dashboard():
 
 def render_log_section(selected_date):
     if st.session_state.get(SHOW_FULL_FORM):
-        if st.button("← Back", use_container_width=True):
+        if st.button("← Back", width="stretch"):
             st.session_state[SHOW_FULL_FORM] = False
             st.rerun()
         render_log_food(selected_date)
@@ -84,7 +85,7 @@ def render_log_section(selected_date):
     with st.container(key="ctgrid"):
         render_quick_log(selected_date)
 
-    if st.button("Log something else", use_container_width=True):
+    if st.button("Log something else", width="stretch"):
         st.session_state[SHOW_FULL_FORM] = True
         st.rerun()
 
@@ -141,7 +142,7 @@ def render_history_section(selected_date):
         if column.button(
             f"Last {days} days",
             type="primary" if open_days == days else "secondary",
-            use_container_width=True,
+            width="stretch",
             key=f"history_{days}",
         ):
             st.session_state[HISTORY_KEY] = None if open_days == days else days
@@ -248,7 +249,7 @@ def render_target_comparison(log_rows):
                     if result.get("eaten") is not None else "No data"
                 ),
             })
-        st.dataframe(rows, hide_index=True, use_container_width=True)
+        st.dataframe(rows, hide_index=True, width="stretch")
 
 
 # Which day-share part reads which food tag.
@@ -338,6 +339,17 @@ def _days_before(selected_date, days):
     return cache.logs_between(
         selected_date - timedelta(days=days), selected_date - timedelta(days=1)
     )
+
+
+def _wrapped_list(rows):
+    """Rows of a table as a wrapped list: the first column in bold, the rest
+    after it. The tables in Focused group are canvas-drawn, so on a phone
+    their right-hand columns were cut off; text wraps at any width."""
+    lines = []
+    for row in rows:
+        first, *rest = [str(v) for v in row.values()]
+        lines.append(f"- **{first}** — " + " · ".join(v for v in rest if v))
+    st.markdown("\n".join(lines))
 
 
 # Bar colours for the weekly trends, matching each section's card.
@@ -484,10 +496,10 @@ def _sugar_day_report(picked, month, per_day, limit):
     )
 
 
-def _render_weekly_trend(score_fn, selected_date, color, title, key, report):
+def _render_weekly_trend(score_fn, selected_date, color, title, key, report, dropdown_key):
     """The 8-week chart; tapping a bar pops up that week's report card.
     `report(title, week, previous week or None)` draws the card."""
-    with st.expander("Weekly trend · last 8 weeks"):
+    with dropdown("Weekly trend · last 8 weeks", dropdown_key):
         try:
             weeks = _weekly_scores(score_fn, selected_date)
             picked = render_weekly_scores(
@@ -542,12 +554,41 @@ def _window_rows(selected_date, days):
     return cache.logs_between(selected_date - timedelta(days=days - 1), selected_date)
 
 
+# Streamlit 1.55+ can track a dropdown's open state; 1.68 can also set it.
+# Where it can, closing a dropdown closes every dropdown inside it, so the
+# next time it opens it starts tidy. Older versions get plain dropdowns.
+_TRACKED_DROPDOWNS = "on_change" in inspect.signature(st.expander).parameters
+DROPDOWN_CHILDREN = {
+    "fg": ("fg_gut", "fg_testo", "fg_sugar"),
+    "fg_gut": ("fg_gut_detail", "fg_gut_trend"),
+    "fg_testo": ("fg_testo_card", "fg_testo_trend"),
+}
+
+
+def _close_inner(key):
+    """on_change for a dropdown: when it closes, close everything inside."""
+    if st.session_state.get(key):
+        return
+    stack = list(DROPDOWN_CHILDREN.get(key, ()))
+    while stack:
+        child = stack.pop()
+        st.session_state[child] = False
+        stack.extend(DROPDOWN_CHILDREN.get(child, ()))
+
+
+def dropdown(label, key):
+    if not _TRACKED_DROPDOWNS:
+        return st.expander(label)
+    return st.expander(label, key=key, on_change=_close_inner, args=(key,))
+
+
+@st.fragment
 def render_focused_group(gut, selected_date, rows):
     """One dropdown holding the areas you are focusing on, each in its own
     inner dropdown."""
-    with st.expander("Focused group"):
+    with dropdown("Focused group", "fg"):
         if gut:
-            with st.expander(f"Gut score · {gut['score']:.1f}/10"):
+            with dropdown(f"Gut score · {gut['score']:.1f}/10", "fg_gut"):
                 render_gut_section(gut, selected_date)
         else:
             st.caption("Gut score: log food to get one.")
@@ -560,7 +601,7 @@ def render_focused_group(gut, selected_date, rows):
             st.warning(f"Couldn't work out testosterone score: {e}")
             testo = None
         if testo:
-            with st.expander(f"Testosterone · {testo['score']:.1f}/10"):
+            with dropdown(f"Testosterone · {testo['score']:.1f}/10", "fg_testo"):
                 render_testosterone_section(testo, selected_date)
         else:
             st.caption("Testosterone: log a few full days to get a score.")
@@ -570,7 +611,7 @@ def render_focused_group(gut, selected_date, rows):
             for r in rows if r.get("foods")
         )
         when = "today" if selected_date == date.today() else f"on {selected_date:%-d %b}"
-        with st.expander(f"Added sugar · {today_sugar:.1f} g {when}"):
+        with dropdown(f"Added sugar · {today_sugar:.1f} g {when}", "fg_sugar"):
             render_sugar_section(today_sugar, selected_date)
 
 
@@ -585,24 +626,20 @@ def render_testosterone_section(testo, selected_date):
     )
     _including_line(testo["score"], testosterone_score,
                     load_testosterone_config()["window_days"], selected_date)
-    with st.expander("Scorecard"):
-        st.dataframe(
-            [
-                {
-                    "Factor": f["label"],
-                    "You": f["you"],
-                    "Points": f"{f['points']:.1f} / {f['weight']:g}",
-                    "Evidence": f["evidence"],
-                    "What it does": f["effect"],
-                }
-                for f in testo["factors"]
-            ],
-            hide_index=True,
-            use_container_width=True,
-        )
+    with dropdown("Scorecard", "fg_testo_card"):
+        _wrapped_list([
+            {
+                "Factor": f["label"],
+                "You": f["you"],
+                "Points": f"{f['points']:.1f} / {f['weight']:g}",
+                "Evidence": f["evidence"],
+                "What it does": f["effect"],
+            }
+            for f in testo["factors"]
+        ])
 
     _render_weekly_trend(testosterone_score, selected_date, TESTO_COLOR, "Testosterone",
-                         "trend_testosterone", _testosterone_week_report)
+                         "trend_testosterone", _testosterone_week_report, "fg_testo_trend")
 
 
 def render_sugar_section(today_sugar, selected_date):
@@ -673,20 +710,16 @@ def render_gut_section(gut, selected_date):
     penalty = gut["penalty"]
     if plan:
         st.markdown("**Your plan: add these every day**")
-        st.dataframe(
-            [
-                {
-                    "Add every day": step["label"] + (
-                        f" · or {', '.join(step['alternatives'])}" if step["alternatives"] else ""
-                    ),
-                    "Fills": ", ".join(step["helps"]).lower() or "a little of several parts",
-                    "Gut score": f"{step['score_before']:.1f} → {step['score_after']:.1f}",
-                }
-                for step in plan
-            ],
-            hide_index=True,
-            use_container_width=True,
-        )
+        _wrapped_list([
+            {
+                "Add every day": step["label"] + (
+                    f" · or {', '.join(step['alternatives'])}" if step["alternatives"] else ""
+                ),
+                "Fills": ", ".join(step["helps"]).lower() or "a little of several parts",
+                "Gut score": f"{step['score_before']:.1f} → {step['score_after']:.1f}",
+            }
+            for step in plan
+        ])
         st.caption(
             "Each line builds on the one above, tested against your own previous "
             f"{gut['days']} days. Swap within a kind freely: dal, sprouts, rajma "
@@ -713,8 +746,8 @@ def render_gut_section(gut, selected_date):
         "Points": f"-{penalty['points']:.1f}" if penalty["points"] >= 0.05 else "0.0",
         "Eat this": _gut_action(penalty, gut, foods_by_name),
     })
-    with st.expander("Each part in detail"):
-        st.dataframe(rows, hide_index=True, use_container_width=True)
+    with dropdown("Each part in detail", "fg_gut_detail"):
+        _wrapped_list(rows)
         if gut["untagged"]:
             st.caption(
                 "Not tagged for the gut score yet (counted for fiber and sugar "
@@ -722,4 +755,4 @@ def render_gut_section(gut, selected_date):
             )
 
     _render_weekly_trend(gut_score, selected_date, GUT_COLOR, "Gut score",
-                         "trend_gut", _gut_week_report)
+                         "trend_gut", _gut_week_report, "fg_gut_trend")

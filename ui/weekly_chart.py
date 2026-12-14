@@ -186,7 +186,7 @@ def render_charts(daily_df, calorie_key, macro_key):
         picked = _picked(key, "iso")
         st.altair_chart(
             build(df, order, mode, span, label_values, point_size),
-            use_container_width=True, key=key, on_select="rerun",
+            width="stretch", key=key, on_select="rerun",
         )
         picks.append(picked if picked in days else None)
     return tuple(picks)
@@ -233,7 +233,7 @@ def render_sugar_chart(daily, limit, key):
         alt.selection_point(name=PICK, fields=["iso"], on="click")
     ).properties(height=160, title=f"Added sugar (g) · {span} · red = over {limit:g} g · tap a day")
 
-    st.altair_chart(_axes(chart, mode), use_container_width=True, key=key, on_select="rerun")
+    st.altair_chart(_axes(chart, mode), width="stretch", key=key, on_select="rerun")
     return picked
 
 
@@ -271,5 +271,5 @@ def render_weekly_scores(weeks, color, title, key):
         alt.selection_point(name=PICK, fields=["week"], on="click")
     ).properties(height=170, title=f"{title} · each bar = one week · tap a week")
 
-    st.altair_chart(_axes(chart, mode), use_container_width=True, key=key, on_select="rerun")
+    st.altair_chart(_axes(chart, mode), width="stretch", key=key, on_select="rerun")
     return picked

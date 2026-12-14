@@ -71,7 +71,7 @@ def render_grid_picker():
             if st.button(
                 f"✓  {pretty(p['label'])}{tag}",
                 key=f"unpick_{p['pick_id']}",
-                use_container_width=True,
+                width="stretch",
                 help="Remove from grid",
             ):
                 _toggle(lambda: unpick(p["pick_id"]),
@@ -87,7 +87,7 @@ def render_grid_picker():
             if st.button(
                 f"＋  {pretty(recipe['name'])} · meal",
                 key=f"pick_recipe_{recipe['id']}",
-                use_container_width=True,
+                width="stretch",
             ):
                 _toggle(lambda rid=recipe["id"]: pick_recipe(rid),
                         f"Added {pretty(recipe['name'])}")
@@ -114,7 +114,7 @@ def render_grid_picker():
         if st.button(
             f"＋  {pretty(food['name'])}{unit}",
             key=f"pick_food_{food['id']}",
-            use_container_width=True,
+            width="stretch",
         ):
             _toggle(lambda fid=food["id"]: pick_food(fid),
                     f"Added {pretty(food['name'])}")
@@ -173,4 +173,4 @@ def render_food_check():
         st.success("Every food is tagged and has all its nutrient values.")
         return
     rows.sort(key=lambda r: r.pop("_sort"))
-    st.dataframe(rows, hide_index=True, use_container_width=True)
+    st.dataframe(rows, hide_index=True, width="stretch")

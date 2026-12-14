@@ -34,13 +34,13 @@ def render_date_bar():
     label = f"Today · {active:%a %d %b}" if is_today else f"{active:%a %d %b}"
     if st.button(
         label,
-        use_container_width=True,
+        width="stretch",
         key="date_bar_label",
     ):
         st.session_state[PICKER_KEY] = not st.session_state.get(PICKER_KEY, False)
 
     if not is_today:
-        if st.button("Today", type="primary", use_container_width=True):
+        if st.button("Today", type="primary", width="stretch"):
             set_active_date(today)
             st.session_state[PICKER_KEY] = False
             st.rerun(scope="app")

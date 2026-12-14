@@ -1,21 +1,24 @@
 """A real copy-to-clipboard button. Streamlit has no native one.
 
-It lives in its own iframe (`components.html`), so the ids and styles here
-cannot collide with the page or with a second button beside it.
+It lives in its own iframe (`st.iframe` where this Streamlit has it, else the
+older `components.html`), so the ids and styles here cannot collide with the
+page or with a second button beside it.
 """
 
 import json
 
+import streamlit as st
 import streamlit.components.v1 as components
 
 
 def copy_button(text, label="Copy", height=46):
     """navigator.clipboard needs a secure context, so a hidden-textarea
     execCommand fallback keeps it working over plain http on the LAN."""
-    payload = json.dumps(text)
-    label_json = json.dumps(label)
-    components.html(
-        f"""
+    # "</" is escaped so text from the database (a food name, a note) can
+    # never close the <script> early.
+    payload = json.dumps(text).replace("</", "<\\/")
+    label_json = json.dumps(label).replace("</", "<\\/")
+    page = f"""
 <style>
   :root {{ color-scheme: light dark; }}
   html, body {{ margin: 0; }}
@@ -70,6 +73,8 @@ def copy_button(text, label="Copy", height=46):
     }}
   }});
 </script>
-""",
-        height=height,
-    )
+"""
+    if hasattr(st, "iframe"):
+        st.iframe(page, height=height)
+    else:
+        components.html(page, height=height)
