@@ -21,6 +21,9 @@ from db.nutrients import COLUMN
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "gut_score.json"
 MEASURES = {"avg_fiber_g", "distinct_plants", "avg_fermented_servings", "avg_added_sugar_g"}
 TAGS = {"legume", "whole_grain", "polyphenol"}
+# The plant groups a food can belong to. One list, used by the import form's
+# prompt and validation, and by the "eat a new plant" advice.
+GROUPS = ("legumes", "vegetables", "fruits", "nuts_seeds", "grains")
 
 
 @lru_cache(maxsize=1)

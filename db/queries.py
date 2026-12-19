@@ -1,4 +1,31 @@
+import ssl
+
+import httpx
+
 from db.connection import supabase
+
+# The client is built once and lives as long as the Streamlit process, so its
+# pooled HTTPS connections outlive long idle spells. When the server has
+# quietly closed one, reusing it fails before the request is even sent --
+# "SSL: UNEXPECTED_EOF_WHILE_READING". A second attempt opens a fresh
+# connection and succeeds.
+CONNECTION_ERRORS = (httpx.TransportError, ssl.SSLError)
+
+
+def _read(query, attempts=2):
+    """Run a READ, retrying once when the connection itself failed.
+
+    Reads only, deliberately: a write that failed mid-flight may already have
+    reached the server, and add_log ACCUMULATES grams, so a blind retry could
+    log the same food twice. A query the server rejected is a real error and
+    is raised on the first attempt.
+    """
+    for attempt in range(attempts):
+        try:
+            return query.execute()
+        except CONNECTION_ERRORS:
+            if attempt == attempts - 1:
+                raise
 
 # ----------------------------------------------------------------- foods
 def insert_food(food: dict):
@@ -12,29 +39,29 @@ def upsert_food(food: dict):
     return supabase.table("foods").upsert(food, on_conflict="name").execute()
 
 def get_all_foods():
-    return supabase.table("foods").select("*").order("name").execute()
+    return _read(supabase.table("foods").select("*").order("name"))
 
 # --------------------------------------------------------------- recipes
 def get_all_recipes(active_only=True):
     query = supabase.table("recipes").select("*")
     if active_only:
         query = query.eq("is_active", True)
-    return query.order("name").execute()
+    return _read(query.order("name"))
 
 def get_recipe_with_items(recipe_id):
     """Return a recipe plus its items, each item carrying its full food row."""
     response = supabase.table("recipes") \
         .select("*, recipe_items(*, foods(*))") \
         .eq("id", recipe_id) \
-        .limit(1) \
-        .execute()
+        .limit(1)
+    response = _read(response)
     return response.data[0] if response.data else None
 
 def get_recipes_with_items(active_only=True):
     query = supabase.table("recipes").select("*, recipe_items(*, foods(*))")
     if active_only:
         query = query.eq("is_active", True)
-    return query.order("name").execute()
+    return _read(query.order("name"))
 
 # ------------------------------------------------------------ daily logs
 def insert_log(log: dict):
@@ -46,28 +73,25 @@ def get_recent_logs(since_date, limit=2000):
     Date-bounded on purpose: this powers a screen that renders on every
     interaction, so it must not grow with total history.
     """
-    return supabase.table("daily_logs") \
+    return _read(supabase.table("daily_logs") \
         .select("id, date, grams, food_id, recipe_id") \
         .gte("date", since_date.isoformat()) \
         .order("date", desc=True) \
-        .limit(limit) \
-        .execute()
+        .limit(limit))
 
 def get_logs_for_date(day):
     """Full rows for one day, including id and meal name, for edit/delete."""
-    return supabase.table("daily_logs") \
+    return _read(supabase.table("daily_logs") \
         .select("id, date, grams, food_id, recipe_id, foods(*), recipes(name)") \
-        .eq("date", day.isoformat()) \
-        .execute()
+        .eq("date", day.isoformat()))
 
 def get_logs_between(start_date, end_date):
     """Full rows for an inclusive date range, filtered DB-side."""
-    return supabase.table("daily_logs") \
+    return _read(supabase.table("daily_logs") \
         .select("id, date, grams, food_id, recipe_id, foods(*), recipes(name)") \
         .gte("date", start_date.isoformat()) \
         .lte("date", end_date.isoformat()) \
-        .order("date") \
-        .execute()
+        .order("date"))
 
 def delete_log(log_id):
     return supabase.table("daily_logs").delete().eq("id", log_id).execute()
@@ -89,7 +113,7 @@ def get_log(date, food_id, recipe_id=None):
     else:
         query = query.eq("recipe_id", recipe_id)
 
-    response = query.execute()
+    response = _read(query)
     return response.data[0] if response.data else None
 
 def update_log(log_id, grams):
@@ -110,10 +134,9 @@ def delete_logs_for_recipe(date, recipe_id):
 # ---------------------------------------------------------- quick picks
 def get_quick_picks():
     """The user's chosen grid, with the food or recipe attached."""
-    return supabase.table("quick_picks") \
+    return _read(supabase.table("quick_picks") \
         .select("*, foods(*), recipes(*, recipe_items(*, foods(*)))") \
-        .order("sort_order") \
-        .execute()
+        .order("sort_order"))
 
 def add_quick_pick(food_id=None, recipe_id=None, sort_order=0):
     return supabase.table("quick_picks").insert({

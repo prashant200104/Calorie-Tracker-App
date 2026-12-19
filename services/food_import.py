@@ -9,13 +9,12 @@ field or a string "12 g" from reaching the table.
 
 import json
 
-from analytics.gut import TAGS as GUT_TAGS
+from analytics.gut import GROUPS as GUT_GROUPS, TAGS as GUT_TAGS
 from analytics.targets import absorption_groups
 from db.nutrients import COLUMN, FOOD_ATTRIBUTES, LABEL, NUTRIENTS, UNIT
 
 AMINO_COLUMN = "amino_acids_mg_per_100g"
 TAGS_COLUMN = "tags"
-GUT_GROUPS = ("legumes", "vegetables", "fruits", "nuts_seeds", "grains")
 TEXT_COLUMNS = {"name", "unit_name", "source", "notes"}
 NUMERIC_META = {"grams_per_unit"}
 

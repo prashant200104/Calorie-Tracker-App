@@ -1,14 +1,17 @@
 import inspect
 import math
+from collections import defaultdict
 from datetime import date, timedelta
 
 import streamlit as st
 
-from analytics.gut import food_tags, gut_plan, gut_report, gut_score, load_gut_config
+from analytics.gut import GROUPS, food_tags, gut_plan, gut_report, gut_score, load_gut_config
 from analytics.testosterone import load_testosterone_config, testosterone_report, testosterone_score
 from analytics.totals import get_weekly_totals, totals_for_rows
-from analytics.targets import compare_daily_targets, load_daily_targets, load_floors
+from analytics.targets import (compare_daily_targets, day_status, load_almost_share,
+                               load_daily_targets, load_floors, load_summary_groups)
 from services import cache
+from services.clock import current_day
 from ui.date_bar import get_active_date, render_date_bar
 from ui.entries import build_entries, render_entries
 from ui.log_food import render_log_food
@@ -16,14 +19,30 @@ from ui.quick_log import render_quick_log
 from ui.settings import render_settings
 from db.nutrients import COLUMN
 from ui.theme import day_hero, focus_card, gut_card, inject, report_panel
-from ui.weekly_chart import render_charts, render_sugar_chart, render_weekly_scores
-from ui.weekly_report import render_copy_button
+from ui.weekly_chart import CHART_KEYS, render_charts, render_sugar_chart, render_weekly_scores
+from ui.weekly_report import render_copy_buttons
 
 NAV_KEY = "nav_section"
 SHOW_FULL_FORM = "show_full_form"
 HISTORY_KEY = "history_window"
-WINDOWS = (7, 30)
-
+# One window. A month answers everything a week did and shows the trend too,
+# so the second button was a choice with no question behind it.
+# One window, named once: the history buttons, the sugar chart and the
+# targets table's average all mean the same month.
+HISTORY_DAYS = 30
+WINDOWS = (HISTORY_DAYS,)
+# The targets table is six columns over fifty rows, which is a wall on a
+# phone, and the question is almost always "how far along am I?". These three
+# start hidden -- the table's own column menu (the eye in its toolbar) brings
+# any of them back, and they are all still in its download.
+HIDDEN_TARGET_COLUMNS = ("Today", "Target", "Eaten (before absorption)",
+                         "30-day avg", "30-day %RDA")
+# Vitamins A, D, E and K are stored in the liver and fat, so a month's average
+# says far more about them than any one day. That is what this window is for.
+TARGET_WINDOW_DAYS = HISTORY_DAYS
+# Below this share of logged food carrying a value, the window average is
+# marked * -- it is a floor, not a measurement.
+COVERAGE_ENOUGH = 0.99
 
 def render_dashboard():
     inject()
@@ -60,7 +79,6 @@ def render_dashboard():
 
     render_log_section(get_active_date())
 
-
 def render_log_section(selected_date):
     if st.session_state.get(SHOW_FULL_FORM):
         if st.button("← Back", width="stretch"):
@@ -91,7 +109,6 @@ def render_log_section(selected_date):
 
     render_day(selected_date, rows, gut)
 
-
 def load_gut(selected_date):
     """Gut score for the window ending on the selected day, or None.
 
@@ -104,7 +121,6 @@ def load_gut(selected_date):
         st.warning(f"Couldn't work out the gut score: {e}")
         return None
 
-
 def render_day(selected_date, rows, gut=None):
     try:
         recipes_by_id = {r["id"]: r for r in cache.recipes_with_items()}
@@ -113,10 +129,9 @@ def render_day(selected_date, rows, gut=None):
         return
 
     render_entry_list(selected_date, rows, recipes_by_id)
-    render_target_comparison(rows)
+    render_target_comparison(rows, selected_date)
     render_focused_group(gut, selected_date, rows)
     render_history_section(selected_date)
-
 
 @st.fragment
 def render_entry_list(selected_date, rows, recipes_by_id):
@@ -125,7 +140,6 @@ def render_entry_list(selected_date, rows, recipes_by_id):
     entries = build_entries(rows, recipes_by_id)
     with st.expander(f"What I ate ({len(entries)})"):
         render_entries(selected_date, entries)
-
 
 @st.fragment
 def render_history_section(selected_date):
@@ -164,18 +178,18 @@ def render_history_section(selected_date):
     if daily_df.empty:
         st.caption(f"No data in the last {open_days} days.")
     else:
-        picks = render_charts(daily_df, _chart_key("history_calories"), _chart_key("history_macros"))
+        chart_keys = [f"history_{name}" for name in CHART_KEYS]
+        picks = render_charts(daily_df, [_chart_key(key) for key in chart_keys])
         window = cache.logs_between(selected_date - timedelta(days=open_days - 1), selected_date)
-        for key, picked in zip(("history_calories", "history_macros"), picks):
+        # Any of the charts selects a day, and they all open the same card.
+        for key, picked in zip(chart_keys, picks):
             _popup_on_new_tap(key, picked, "Day details",
                               lambda picked=picked: _day_report(picked, window))
 
-    render_copy_button(open_days)
-
+    render_copy_buttons(open_days)
 
 def _format_target_amount(value):
     return f"{value:,.2f}".rstrip("0").rstrip(".")
-
 
 def _target_label(target):
     amount = _format_target_amount(target["value"])
@@ -188,7 +202,6 @@ def _target_label(target):
     if target["mode"] == "average_limit":
         return f"Average < {amount} {target['unit']}"
     return f"Under {amount} {target['unit']}"
-
 
 def _target_percentage(result):
     intake = result["intake"]
@@ -204,34 +217,124 @@ def _target_percentage(result):
     marker = "*" if result["coverage"] < 1.0 else ""
     return f"{percentage:.0f}%{marker}"
 
+def _window_percentages(selected_date, days=TARGET_WINDOW_DAYS):
+    """Per nutrient over the last `days`: the average amount eaten, that as a
+    share of the goal, and whether the food data behind it was complete.
 
-def render_target_comparison(log_rows):
+    Averaged over LOGGED days only, so a day you forgot does not read as a day
+    you ate nothing, and each day is measured against the goal it had.
+    """
+    try:
+        rows = cache.logs_between(selected_date - timedelta(days=days - 1), selected_date)
+    except Exception:
+        return {}
+
+    by_day = defaultdict(list)
+    for row in rows:
+        if row.get("foods") and row.get("date"):
+            by_day[str(row["date"])].append(row)
+
+    amounts, shares, coverage = defaultdict(list), defaultdict(list), defaultdict(list)
+    for day, day_rows in by_day.items():
+        for result in compare_daily_targets(day_rows, on=date.fromisoformat(day)):
+            if result["intake"] is None:
+                continue
+            amounts[result["key"]].append(result["intake"])
+            coverage[result["key"]].append(result["coverage"])
+            if result["value"]:
+                shares[result["key"]].append(result["intake"] / result["value"] * 100)
+    # The star marks a real data gap, not a rounding wobble: over 30 days
+    # almost every nutrient has one slightly short day, so the AVERAGE
+    # coverage decides, not the worst day.
+    return {
+        key: (
+            sum(shares[key]) / len(shares[key]) if shares.get(key) else None,
+            sum(values) / len(values),
+            sum(coverage[key]) / len(coverage[key]) >= COVERAGE_ENOUGH,
+        )
+        for key, values in amounts.items() if values
+    }
+
+def _window_percentage(entry, mode):
+    if mode == "info":
+        return "—"
+    if not entry or entry[0] is None:
+        return "No data"
+    share, _amount, complete = entry
+    return f"{share:.0f}%{'' if complete else '*'}"
+
+def _window_average(entry, unit):
+    """The plain amount a day over the window -- no goal, no judgement, which
+    is what you want for a nutrient whose target is still being worked out."""
+    if not entry:
+        return "No data"
+    _share, amount, complete = entry
+    return f"{_format_target_amount(amount)} {unit}{'' if complete else '*'}"
+
+def bucket_goals(results, almost_share, groups):
+    """Split the micronutrient goals into covered, almost and deficit.
+
+    `groups` picks the display groups that count -- vitamins, minerals and
+    amino acids. Macros and fats are already the hero card and the charts,
+    and a LIMIT at 100% is the opposite of covered, so neither belongs here.
+
+    A goal with no usable food data falls into deficit: nothing shows you
+    met it, and every goal has to land somewhere for the three to add up to
+    the total.
+    """
+    covered = almost = deficit = 0
+    for result in results:
+        if result["mode"] != "goal" or result.get("group") not in groups:
+            continue
+        intake, target = result["intake"], result["value"]
+        share = intake / target if intake is not None and target else 0
+        if share >= 1:
+            covered += 1
+        elif share >= almost_share:
+            almost += 1
+        else:
+            deficit += 1
+    return covered, almost, deficit
+
+def _deficits(results, window, almost_share, groups):
+    """The nutrients running short over the window, worst first.
+
+    Measured over 30 days, not today: a vitamin you store swings wildly day
+    to day, and one low Tuesday says nothing. A nutrient with no data at all
+    is left out -- that is a gap in the food table, not a shortfall, and the
+    * marks the ones whose average rests on partial data.
+    """
+    short = []
+    for result in results:
+        if result["mode"] != "goal" or result.get("group") not in groups:
+            continue
+        entry = window.get(result["key"])
+        if not entry or entry[0] is None or entry[0] >= almost_share * 100:
+            continue
+        share, _amount, complete = entry
+        short.append((share, f"{result['label']}: {share:.0f}%{'' if complete else '*'}"))
+    return [text for _share, text in sorted(short)]
+
+
+def render_target_comparison(log_rows, selected_date):
     results = compare_daily_targets(log_rows)
-    goals = [result for result in results if result["mode"] == "goal"]
-    limits = [result for result in results if result["mode"] not in ("goal", "info")]
-    goals_met = sum(result["status"] == "Covered" for result in goals)
-    limits_met = sum(
-        result["status"] in ("Within limit", "Target met") for result in limits
+    window = _window_percentages(selected_date)
+    covered, almost, deficit = bucket_goals(
+        results, load_almost_share(), load_summary_groups()
     )
-    incomplete = sum(result["coverage"] < 1.0 for result in results)
 
     if not log_rows:
         st.caption("Daily targets: log food to compare your intake.")
     else:
         st.caption(
-            f"Daily targets: {goals_met}/{len(goals)} goals covered · "
-            f"{limits_met}/{len(limits)} limits met · "
-            f"{incomplete} nutrients with incomplete food data"
+            f"Total targets: {covered + almost + deficit} | "
+            f"Covered: {covered} | Almost: {almost} | Deficit: {deficit}"
         )
 
     with st.expander("Macro / Micro Daily Targets"):
-        st.caption(
-            "% RDA is progress toward a goal or the share of a maximum limit. "
-            "* means the logged foods have incomplete nutrient data. "
-            "Rows marked (absorbed) count what your body can take up and are "
-            "compared with the absorbed need; the last column is the label "
-            "amount before absorption."
-        )
+        short = _deficits(results, window, load_almost_share(), load_summary_groups())
+        if short:
+            st.caption("Short over 30 days — " + " | ".join(short))
         rows = []
         for result in results:
             intake = result["intake"]
@@ -244,21 +347,23 @@ def render_target_comparison(log_rows):
                 ),
                 "Target": _target_label(result),
                 "% RDA": _target_percentage(result),
+                "30-day avg": _window_average(window.get(result["key"]), result["unit"]),
+                "30-day %RDA": _window_percentage(window.get(result["key"]), result["mode"]),
                 "Eaten (before absorption)": (
                     f"{_format_target_amount(result['eaten'])} {result['unit']}"
                     if result.get("eaten") is not None else "No data"
                 ),
             })
-        st.dataframe(rows, hide_index=True, width="stretch")
-
+        st.dataframe(
+            rows, hide_index=True, width="stretch",
+            column_config={name: {"hidden": True} for name in HIDDEN_TARGET_COLUMNS},
+        )
 
 # Which day-share part reads which food tag.
 GUT_TAG = {"legumes": "legume", "whole_grains": "whole_grain", "polyphenols": "polyphenol"}
 
-
 def _round_up_5(grams):
     return max(5, math.ceil(grams / 5) * 5)
-
 
 def _gut_value(part, gut):
     """The part's measure in words, e.g. '1 of 7 days'."""
@@ -274,7 +379,6 @@ def _gut_value(part, gut):
     if abs(credit - round(credit)) < 0.05:
         return f"{round(credit)} of {gut['days']} days"
     return f"{credit:.1f} of {gut['days']} days (by portion)"
-
 
 def _gut_action(part, gut, foods_by_name):
     """What to eat, and how much, to fill this part. Amounts come from the
@@ -298,12 +402,13 @@ def _gut_action(part, gut, foods_by_name):
     if key == "plants":
         steps = [x for x, _ in rule["curve"] if x > value]
         if not steps:
-            return "30+ plants this week. Keep rotating."
+            # The full mark comes from the curve, not from a number typed here.
+            return f"{rule['curve'][-1][0]:.0f}+ plants this week. Keep rotating."
         # One new plant from each group, so the ideas are a spread, not five seeds.
         eaten = set(gut["measures"]["plants"])
         ideas = []
         tagged = [food_tags(f) for f in foods_by_name.values()]
-        for group in ("legumes", "vegetables", "fruits", "nuts_seeds", "grains"):
+        for group in GROUPS:
             fresh = [p for t in tagged if t and t.get("group") == group
                      for p in t.get("plants", []) if p not in eaten and p not in ideas]
             ideas += fresh[:1]
@@ -332,14 +437,12 @@ def _gut_action(part, gut, foods_by_name):
     return (f"{over:.0f} g over: about {math.ceil(over):.0f} g less sugar a day "
             f"(tea sugar, jam, sweet drinks).")
 
-
 def _days_before(selected_date, days):
     """The `days` days BEFORE the selected one. The gut and testosterone
     scores use this so a day still being logged never pulls them down."""
     return cache.logs_between(
         selected_date - timedelta(days=days), selected_date - timedelta(days=1)
     )
-
 
 def _wrapped_list(rows):
     """Rows of a table as a wrapped list: the first column in bold, the rest
@@ -351,10 +454,8 @@ def _wrapped_list(rows):
         lines.append(f"- **{first}** — " + " · ".join(v for v in rest if v))
     st.markdown("\n".join(lines))
 
-
 # Bar colours for the weekly trends, matching each section's card.
 GUT_COLOR, TESTO_COLOR = "#db2777", "#7c3aed"
-
 
 def _weekly_scores(score_fn, selected_date, weeks=8, min_days=3):
     """[{label, score, result}] for the `weeks` 7-day blocks ending the day
@@ -376,7 +477,6 @@ def _weekly_scores(score_fn, selected_date, weeks=8, min_days=3):
                         "result": result, "start": w_start, "end": w_end})
     return out
 
-
 def _including_line(week_score, score_fn, window_days, selected_date):
     """'This week 9.6/10 · with today 9.6/10' under a score card: the card's
     week (the days before the selected one), then the same window ending ON
@@ -387,17 +487,15 @@ def _including_line(week_score, score_fn, window_days, selected_date):
         now = None
     line = f"This week {week_score:.1f}/10"
     if now:
-        when = "today" if selected_date == date.today() else f"{selected_date:%-d %b}"
+        when = "today" if selected_date == current_day() else f"{selected_date:%-d %b}"
         line += f" · with {when} {now['score']:.1f}/10"
     st.caption(line)
-
 
 def _chart_key(key):
     """The chart's widget key. Closing a pop-up bumps the version, which
     redraws the chart fresh with nothing selected -- otherwise tapping the
     same bar again would not register as a new tap."""
     return f"{key}_{st.session_state.get(key + '_v', 0)}"
-
 
 def _popup_on_new_tap(key, picked, title, draw):
     """Show a tapped bar's report as a pop-up card -- only when the tap is
@@ -422,6 +520,37 @@ def _popup_on_new_tap(key, picked, title, draw):
 
     _card()
 
+def _fat_share_corners():
+    """(too low, enough) as a share of calories, read from the dietary_fat
+    curve in config/testosterone.json rather than typed in here -- the card
+    and the testosterone score must not disagree about what enough fat is."""
+    for factor in load_testosterone_config()["factors"]:
+        if factor["measure"] == "fat_kcal_share":
+            corners = [x for x, _share in factor["curve"]]
+            return min(corners), max(corners)
+    raise ValueError("config/testosterone.json has no fat_kcal_share factor")
+
+def _calorie_sources(day_rows, limit=3):
+    """The biggest calorie sources of a day, as [(label, kcal)].
+
+    A meal counts as ONE source under its own name -- "Omelette", not its eggs,
+    oil, onion and garlic, which you never chose separately. The name alone is
+    the label: nothing marks it as a meal, because it reads as a food either way.
+    """
+    totals = {}
+    for row in day_rows:
+        food = row.get("foods") or {}
+        if not food:
+            continue
+        label = (row.get("recipes") or {}).get("name") or food.get("name", "?")
+        try:
+            grams = float(row.get("grams") or 0)
+        except (TypeError, ValueError):
+            continue
+        totals[label] = totals.get(label, 0.0) + (
+            float(food.get(COLUMN["calories"]) or 0) * grams / 100
+        )
+    return sorted(totals.items(), key=lambda kv: -kv[1])[:limit]
 
 def _day_report(picked, rows):
     """Pop-up card for a tapped day on the history charts: calories, protein,
@@ -429,19 +558,17 @@ def _day_report(picked, rows):
     three foods that gave the most calories."""
     day_rows = [r for r in rows if str(r.get("date")) == picked and r.get("foods")]
     totals = totals_for_rows(day_rows) or {}
-    goals = {t["key"]: t["value"] for t in load_daily_targets()}
-    floors = load_floors()
+    # The goals of THAT day, not today's: a day logged under the old goal is
+    # judged against the old goal (config/daily_targets.json "schedule").
+    day = date.fromisoformat(picked)
+    goals = {t["key"]: t["value"] for t in load_daily_targets(day)}
+    floors = load_floors(day)
     kcal = totals.get("calories", 0.0)
 
+    # The same rule the history bars colour themselves with, so the card and
+    # the chart can never disagree about what a day was worth.
     def status(key, amount):
-        goal, floor = goals[key], floors.get(key, 0)
-        if key == "calories":  # fat loss: between the floor and the goal is right
-            if floor <= amount <= goal:
-                return "ok"
-            return "warn" if goal < amount <= goal * 1.1 else "miss"
-        if amount >= goal:
-            return "ok"
-        return "warn" if amount >= floor else "miss"
+        return day_status(key, amount, goals, floors)
 
     rows_out = [{"label": "Calories", "kind": status("calories", kcal),
                  "value": f"{kcal:,.0f} kcal (goal {goals['calories']:,.0f})"}]
@@ -451,16 +578,11 @@ def _day_report(picked, rows):
                          "value": f"{amount:.0f} g (goal {goals[key]:g})"})
     fat = totals.get("fat", 0.0)
     share = fat * 9 / kcal if kcal else 0.0
-    rows_out.append({"label": "Fat", "kind": "ok" if share >= 0.25 else ("warn" if share >= 0.20 else "miss"),
+    low, enough = _fat_share_corners()
+    rows_out.append({"label": "Fat", "kind": "ok" if share >= enough else ("warn" if share >= low else "miss"),
                      "value": f"{fat:.0f} g ({share:.0%} of calories)"})
 
-    by_food = {}
-    for r in day_rows:
-        food = r["foods"]
-        by_food[food["name"]] = by_food.get(food["name"], 0.0) + (
-            float(food.get(COLUMN["calories"]) or 0) * float(r["grams"]) / 100
-        )
-    for name, k in sorted(by_food.items(), key=lambda kv: -kv[1])[:3]:
+    for name, k in _calorie_sources(day_rows):
         rows_out.append({"label": name.replace("_", " ").capitalize(), "kind": "info",
                          "value": f"{k:,.0f} kcal"})
 
@@ -470,7 +592,6 @@ def _day_report(picked, rows):
         f"{abs(diff):,.0f} kcal {'over' if diff > 0 else 'under'} goal", status("calories", kcal) == "ok",
         rows_out, titles={"info": "Top sources of calories"},
     )
-
 
 def _sugar_day_report(picked, month, per_day, limit):
     """Pop-up card for a tapped day on the sugar chart: that day's total
@@ -495,7 +616,6 @@ def _sugar_day_report(picked, month, per_day, limit):
         titles={kind: "Where it came from"},
     )
 
-
 def _render_weekly_trend(score_fn, selected_date, color, title, key, report, dropdown_key):
     """The 8-week chart; tapping a bar pops up that week's report card.
     `report(title, week, previous week or None)` draws the card."""
@@ -513,13 +633,11 @@ def _render_weekly_trend(score_fn, selected_date, color, title, key, report, dro
         except Exception as e:
             st.caption(f"Couldn't build the weekly trend: {e}")
 
-
 def _date_range(start, end):
     """'8–14 Nov', or '29 Nov – 5 Dec' when the week spans two months."""
     if start.month == end.month:
         return f"{start.day}\u2013{end:%-d %b}"
     return f"{start:%-d %b} \u2013 {end:%-d %b}"
-
 
 def _vs_week_before(week, previous):
     if not previous:
@@ -528,14 +646,12 @@ def _vs_week_before(week, previous):
     arrow = "\u25b2" if change >= 0 else "\u25bc"
     return f"{arrow} {abs(change)} vs week before", change >= 0
 
-
 def _gut_week_report(title, week, previous):
     sub, good = _vs_week_before(week, previous)
     rows = [{"label": r["label"], "kind": r["kind"], "value": r["did"]}
             for r in gut_report(week["result"])]
     report_panel(_date_range(week["start"], week["end"]), f"{week['score']}/10",
                  GUT_COLOR, sub, good, rows)
-
 
 def _testosterone_week_report(title, week, previous):
     sub, good = _vs_week_before(week, previous)
@@ -548,11 +664,9 @@ def _testosterone_week_report(title, week, previous):
         notes={"ok": ", ".join(name.lower() for name in met)} if met else None,
     )
 
-
 def _window_rows(selected_date, days):
     """The cached range read the history charts use, so no extra query."""
     return cache.logs_between(selected_date - timedelta(days=days - 1), selected_date)
-
 
 # Streamlit 1.55+ can track a dropdown's open state; 1.68 can also set it.
 # Where it can, closing a dropdown closes every dropdown inside it, so the
@@ -564,7 +678,6 @@ DROPDOWN_CHILDREN = {
     "fg_testo": ("fg_testo_card", "fg_testo_trend"),
 }
 
-
 def _close_inner(key):
     """on_change for a dropdown: when it closes, close everything inside."""
     if st.session_state.get(key):
@@ -575,12 +688,10 @@ def _close_inner(key):
         st.session_state[child] = False
         stack.extend(DROPDOWN_CHILDREN.get(child, ()))
 
-
 def dropdown(label, key):
     if not _TRACKED_DROPDOWNS:
         return st.expander(label)
     return st.expander(label, key=key, on_change=_close_inner, args=(key,))
-
 
 @st.fragment
 def render_focused_group(gut, selected_date, rows):
@@ -610,10 +721,9 @@ def render_focused_group(gut, selected_date, rows):
             float(r["foods"].get(COLUMN["added_sugar"]) or 0) * float(r["grams"]) / 100
             for r in rows if r.get("foods")
         )
-        when = "today" if selected_date == date.today() else f"on {selected_date:%-d %b}"
+        when = "today" if selected_date == current_day() else f"on {selected_date:%-d %b}"
         with dropdown(f"Added sugar · {today_sugar:.1f} g {when}", "fg_sugar"):
             render_sugar_section(today_sugar, selected_date)
-
 
 def render_testosterone_section(testo, selected_date):
     labels = {f["key"]: f["label"].lower() for f in testo["factors"]}
@@ -641,7 +751,6 @@ def render_testosterone_section(testo, selected_date):
     _render_weekly_trend(testosterone_score, selected_date, TESTO_COLOR, "Testosterone",
                          "trend_testosterone", _testosterone_week_report, "fg_testo_trend")
 
-
 def render_sugar_section(today_sugar, selected_date):
     limit = next(r["value"] for r in compare_daily_targets([]) if r["key"] == "added_sugar")
     left = limit - today_sugar
@@ -649,9 +758,9 @@ def render_sugar_section(today_sugar, selected_date):
               else f"{_format_target_amount(-left)} g over limit")
     focus_card("Added sugar", f"{today_sugar:.1f}g", detail, today_sugar / limit, "added_sugar")
 
-    # 30 days for the chart -- the same cached read as "Last 30 days".
+    # The same cached read as the history window above.
     try:
-        month = _window_rows(selected_date, 30)
+        month = _window_rows(selected_date, HISTORY_DAYS)
     except Exception as e:
         st.caption(f"Couldn't load the last 30 days: {e}")
         return
@@ -687,7 +796,6 @@ def render_sugar_section(today_sugar, selected_date):
         + ", ".join(f"{name.replace('_', ' ')} {g / n:.0f} g a day" for name, g in top)
         + "."
     )
-
 
 def render_gut_section(gut, selected_date):
     try:

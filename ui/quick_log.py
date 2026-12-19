@@ -7,11 +7,10 @@ amount -- for a meal that means "how many eggs?", for a food its own unit.
 Nothing here names a food: the grid is whatever the logs say you eat.
 """
 
-from datetime import date
-
 import streamlit as st
 
 from services import cache
+from services.clock import current_day
 from services.logs import add_log
 from services.recipes import item_grams, log_recipe, sorted_items
 from ui.nutrition_preview import meal_amount_input, pretty, show_preview, unit_label, unit_step
@@ -19,15 +18,12 @@ from ui.nutrition_preview import meal_amount_input, pretty, show_preview, unit_l
 COLUMNS = 2
 TARGET_KEY = "quick_log_target"
 
-
 def load_suggestions(day, limit=None):
     return cache.suggestions(day, limit)
-
 
 def refresh():
     """Call after any write: drops every cached read, not just this grid."""
     cache.clear()
-
 
 def refresh_button(key="refresh_data"):
     """Pull in changes made outside the app.
@@ -41,14 +37,13 @@ def refresh_button(key="refresh_data"):
         st.toast("Reloaded from the database", icon="🔄")
         st.rerun()
 
-
 @st.fragment
 def render_quick_log(selected_date, limit=None):
     """A fragment: tapping a tile and working the dialog reruns the grid
     alone. Only an actual write reruns the page, to refresh the hero and
     the entry list."""
     try:
-        suggestions = load_suggestions(date.today(), limit)
+        suggestions = load_suggestions(current_day(), limit)
     except Exception as e:
         if "quick_picks" in str(e):
             st.info(
@@ -64,7 +59,7 @@ def render_quick_log(selected_date, limit=None):
         st.info("Your grid is empty. Open **Settings** to pick what shows here.")
         return
 
-    if selected_date != date.today():
+    if selected_date != current_day():
         st.caption(f"Logging to **{selected_date:%a %d %b}**.")
 
     for start in range(0, len(items), COLUMNS):
@@ -87,7 +82,6 @@ def render_quick_log(selected_date, limit=None):
         else:
             _open_dialog(item, selected_date)
 
-
 def _render_tile(item, selected_date):
     amount = f"{item['default_quantity']:g} {unit_label(item['unit_name'], item['unit_name'])}"
     suffix = " · meal" if item["kind"] == "recipe" else ""
@@ -104,10 +98,8 @@ def _render_tile(item, selected_date):
     ):
         st.session_state[TARGET_KEY] = (item["kind"], item["id"])
 
-
 def _close():
     st.session_state.pop(TARGET_KEY, None)
-
 
 # ------------------------------------------------------------------ dialog
 def _open_dialog(item, selected_date):
@@ -119,7 +111,6 @@ def _open_dialog(item, selected_date):
             _food_body(item, selected_date)
 
     _dialog()
-
 
 def _recipe_body(item, selected_date):
     recipe = item["recipe"]
@@ -162,7 +153,6 @@ def _recipe_body(item, selected_date):
         ),
         label=pretty(recipe["name"]),
     )
-
 
 def _food_body(item, selected_date):
     food = item["food"]
@@ -220,7 +210,6 @@ def _food_body(item, selected_date):
         ),
         label=pretty(food["name"]),
     )
-
 
 def _actions(disabled, on_log, label):
     col1, col2 = st.columns([2, 1])

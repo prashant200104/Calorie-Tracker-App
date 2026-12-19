@@ -1,20 +1,19 @@
-from datetime import date
+
 
 import streamlit as st
 
 from services import cache
+from services.clock import current_day
 from services.logs import add_log
 from services.recipes import item_grams, log_recipe, sorted_items
 from ui.nutrition_preview import meal_amount_input, pretty, show_preview, unit_label, unit_step
 from ui.quick_log import load_suggestions, refresh
 
-
 def _last_amounts():
     try:
-        return load_suggestions(date.today())["last_amounts"]
+        return load_suggestions(current_day())["last_amounts"]
     except Exception:
         return {}
-
 
 def show_notes(row):
     if row.get("source"):
@@ -22,7 +21,6 @@ def show_notes(row):
     if row.get("notes"):
         with st.expander("Caveats"):
             st.write(row["notes"])
-
 
 def render_log_food(selected_date):
     recipes = cache.recipes_with_items()
@@ -41,7 +39,6 @@ def render_log_food(selected_date):
         render_meal(selected_date, recipes)
     else:
         render_single_food(selected_date)
-
 
 # -------------------------------------------------------------------- meals
 def render_meal(selected_date, recipes):
@@ -105,7 +102,6 @@ def render_meal(selected_date, recipes):
         refresh()
         st.toast(f"{pretty(recipe['name'])} logged", icon="✅")
         st.rerun()
-
 
 # ------------------------------------------------------------- single food
 def render_single_food(selected_date):

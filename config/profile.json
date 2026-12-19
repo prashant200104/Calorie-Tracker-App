@@ -1,5 +1,9 @@
 {
   "_about": "Personal details the Focused group checks use. Kept here, not in the database. Edit when they change.",
+  "_day_about": "When a logged day starts and ends. A 2 am snack belongs to the night before, not to the morning after, so the day rolls over at day_starts_at rather than at midnight. The timezone matters because the app may run on a server in another one: without it, \"today\" would be the server's today.",
+  "timezone": "Asia/Kolkata",
+  "day_starts_at": 4,
+
   "sex": "male",
   "age": 25,
   "weight_kg": 77,

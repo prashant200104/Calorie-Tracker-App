@@ -16,6 +16,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from db.queries import get_recent_logs
+from services.clock import current_day
 from services.foods import list_foods
 from services.picks import list_picks
 from services.recipes import sorted_items
@@ -23,10 +24,8 @@ from services.recipes import sorted_items
 LOOKBACK_DAYS = 60
 HALF_LIFE_DAYS = 14
 
-
 def _weight(days_ago):
     return 0.5 ** (days_ago / HALF_LIFE_DAYS)
-
 
 def _as_quantity(grams, food):
     """Express grams in the food's own unit where it has one."""
@@ -35,11 +34,10 @@ def _as_quantity(grams, food):
         return round(float(grams) / float(grams_per_unit), 2), False
     return round(float(grams), 1), True
 
-
 def build_suggestions(today=None, lookback_days=LOOKBACK_DAYS, limit=None):
     """Returns {"items": [...the user's picks, best-first...],
                 "last_amounts": {food_id: {quantity, in_grams, last_date}}}"""
-    today = today or date.today()
+    today = today or current_day()
     cutoff = today - timedelta(days=lookback_days)
 
     picks = list_picks()

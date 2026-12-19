@@ -65,6 +65,23 @@
     {"label": "Vitamins", "keys": ["vitamin_a", "vitamin_c", "vitamin_d", "vitamin_e", "vitamin_k", "vitamin_k2", "thiamine", "riboflavin", "niacin", "vitamin_b5", "vitamin_b6", "biotin", "folate", "vitamin_b12"]},
     {"label": "Other", "keys": ["choline", "lutein_zeaxanthin", "caffeine", "glycemic_index"]}
   ],
+  "_summary_about": "Which display groups the summary line above the table counts. The things with no other home on the screen: vitamins, minerals, amino acids, and the good fats (the omegas in particular appear nowhere else). Fiber is left out because the hero card and the gut score already report it, and macros because the hero card and the charts do. Limits are left out entirely: a limit reaching 100% is the opposite of a goal covered.",
+  "summary_groups": ["Vitamins", "Minerals", "Amino acids", "Good fats"],
+
+  "_almost_about": "A goal counts as \"almost\" from this share of the target up to the target itself. 0.9 because an RDA already carries a safety margin -- it is set above what most people need -- so 90% of one is very likely enough. Raise or lower it freely; the summary line follows.",
+  "almost_share": 0.9,
+
+  "_schedule_about": "Goals BEFORE now, so a day logged under an old goal is still judged against that goal. \"targets\" above are the goals in force today; each period here lists only what was different, and closes on the last day it applied. \"until\" may be left out of any period but the last, which must close explicitly because the current targets take over after it. \"floors\": {} means that period had no floors at all, so nothing in it counts as too low; leaving \"floors\" out inherits today's. WHEN YOU CHANGE A GOAL: add a period here ending yesterday with the old values, then edit \"targets\" above.",
+  "schedule": [
+    {
+      "from": "2026-10-18",
+      "until": "2026-12-12",
+      "note": "2,200 kcal, before the cut",
+      "targets": {"calories": 2200, "protein": 180, "carbs": 225},
+      "floors": {}
+    }
+  ],
+
   "floors": {
     "_about": "The tick on each main-card bar: the busy-week floor -- the minimum you can hold for a whole busy, mentally demanding week (work + study, training 6 days) without hurting focus, energy, testosterone or the weeks after. calories: deficit at most 25% of 2500 maintenance. protein: 1.2 g/kg (sports minimum). carbs: ~2 g/kg (brain 130 g + training). good_fat: fat at least 25% of calories minus saturated fat at most 10% = 15% of 2000 kcal. fiber: WHO 25 g. Bars without a floor (bad fat, added sugar) are limits.",
     "calories": 1875,

@@ -2,6 +2,7 @@
 
 import json
 import math
+from datetime import date as date_type, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -32,7 +33,7 @@ def water_grams_per_unit(target):
 
 
 @lru_cache(maxsize=1)
-def load_daily_targets():
+def _current_targets():
     data = json.loads(TARGETS_PATH.read_text(encoding="utf-8"))
     targets_by_key = {target["key"]: target for target in data["targets"]}
     display_groups = data["display_groups"]
@@ -57,6 +58,99 @@ def load_daily_targets():
     return targets
 
 
+# ------------------------------------------------------------- goal history
+# Goals change: a cut, a bulk, a new floor. A day logged under the old goal
+# must still be judged against the OLD goal, or every past week is re-scored
+# the moment you change your mind.
+#
+# "targets" above are the goals in force NOW. "schedule" lists the periods
+# BEFORE now, each closing with the day its goals stopped applying. A period
+# names only what was different, so one changed number is a one-line entry.
+KNOWN_TARGET_KEYS = set(COLUMN) | set(COMBINED) | {"glycemic_index", "water"}
+
+
+@lru_cache(maxsize=1)
+def load_schedule():
+    """Past goal periods, oldest first, each as
+    {"from": date, "until": date, "targets": {key: value}, "floors": {...}}.
+
+    `until` may be left out of any period but the last: it then runs to the
+    day before the next period starts. The last period must close explicitly,
+    because what follows it is the current "targets" block.
+    """
+    data = json.loads(TARGETS_PATH.read_text(encoding="utf-8"))
+    periods = []
+
+    for entry in data.get("schedule", []):
+        if not entry.get("from"):
+            raise ValueError('Each schedule period needs a "from" date')
+        values = {key: float(value) for key, value in (entry.get("targets") or {}).items()}
+        # A period that declares "floors" REPLACES them, so "floors": {} says
+        # this period had none (which is true of everything before they were
+        # introduced). Leaving the key out inherits today's floors.
+        floors = (
+            {key: float(value) for key, value in entry["floors"].items()}
+            if isinstance(entry.get("floors"), dict) else None
+        )
+        unknown = sorted(
+            (set(values) | set(floors or {})) - KNOWN_TARGET_KEYS - set(_current_floors())
+        )
+        if unknown:
+            raise ValueError(f"Unknown key(s) in schedule period {entry['from']}: {', '.join(unknown)}")
+        periods.append({
+            "from": date_type.fromisoformat(entry["from"]),
+            "until": date_type.fromisoformat(entry["until"]) if entry.get("until") else None,
+            "targets": values,
+            "floors": floors,
+            "note": entry.get("note", ""),
+        })
+
+    periods.sort(key=lambda period: period["from"])
+
+    for index, period in enumerate(periods):
+        following = periods[index + 1] if index + 1 < len(periods) else None
+        if period["until"] is None:
+            if following is None:
+                raise ValueError(
+                    f'The last schedule period ({period["from"]}) needs "until": '
+                    "the days after it use the current targets."
+                )
+            period["until"] = following["from"] - timedelta(days=1)
+        if period["until"] < period["from"]:
+            raise ValueError(f'Schedule period {period["from"]} ends before it starts')
+        if following and period["until"] >= following["from"]:
+            raise ValueError(
+                f'Schedule periods overlap: {period["from"]} runs into {following["from"]}'
+            )
+
+    return tuple(periods)
+
+
+def period_on(day):
+    """The schedule period covering `day`, or None when the current goals apply."""
+    if day is None:
+        return None
+    for period in load_schedule():
+        if period["from"] <= day <= period["until"]:
+            return period
+    return None
+
+
+def load_daily_targets(on=None):
+    """The targets in force on `on` (a date), or the current ones when None.
+
+    Same shape either way, so every caller keeps working untouched.
+    """
+    current = _current_targets()
+    period = period_on(on)
+    if period is None or not period["targets"]:
+        return current
+    return [
+        {**target, "value": period["targets"].get(target["key"], target["value"])}
+        for target in current
+    ]
+
+
 @lru_cache(maxsize=1)
 def load_absorption():
     """{nutrient key: {"default": share, "groups": {group: share}}}.
@@ -79,13 +173,36 @@ def load_absorption():
     return rules
 
 
+@lru_cache(maxsize=1)
+def load_summary_groups():
+    """The display groups the summary line counts, checked against the
+    groups that actually exist so a rename cannot silently empty it."""
+    data = json.loads(TARGETS_PATH.read_text(encoding="utf-8"))
+    groups = tuple(data.get("summary_groups", ()))
+    known = {group["label"] for group in data["display_groups"]}
+    unknown = sorted(set(groups) - known)
+    if unknown:
+        raise ValueError(f"summary_groups names no such display group: {', '.join(unknown)}")
+    return groups
+
+
+@lru_cache(maxsize=1)
+def load_almost_share():
+    """Where "almost there" starts, as a share of the target."""
+    data = json.loads(TARGETS_PATH.read_text(encoding="utf-8"))
+    share = float(data.get("almost_share", 0.9))
+    if not 0 < share <= 1:
+        raise ValueError("almost_share must be between 0 and 1")
+    return share
+
+
 def absorption_groups():
     """Every absorption group named in absorption.json (for validating tags)."""
     return sorted({g for rule in load_absorption().values() for g in rule["groups"]})
 
 
 @lru_cache(maxsize=1)
-def load_floors():
+def _current_floors():
     """{bar key: busy-week floor} from daily_targets.json "floors" -- the
     tick drawn on each main-card bar. Bars not listed get no tick."""
     data = json.loads(TARGETS_PATH.read_text(encoding="utf-8"))
@@ -94,6 +211,19 @@ def load_floors():
         if value <= 0:
             raise ValueError(f"Floor for {key} must be above zero")
     return floors
+
+
+def load_floors(on=None):
+    """The floors in force on `on` (a date), or today's when None.
+
+    A period that declares "floors" replaces them outright, so a period from
+    before floors existed returns {} and nothing is marked "too low" then.
+    """
+    period = period_on(on)
+    if period is None or period["floors"] is None:
+        # A copy: the cached dict must not be mutable through the caller.
+        return dict(_current_floors())
+    return dict(period["floors"])
 
 
 def absorbed_share(key, food, absorption=None):
@@ -106,6 +236,42 @@ def absorbed_share(key, food, absorption=None):
         return 1.0
     group = ((food or {}).get("tags") or {}).get("absorption_group")
     return rule["groups"].get(group, rule["default"])
+
+
+# Calories are a BAND, not a target to beat: at or under the goal, but not
+# under the busy-week floor. Every other nutrient is reach-the-goal.
+BAND_KEYS = {"calories"}
+# How far over a band's goal still counts as "close" rather than "off".
+OVER_BAND_TOLERANCE = 1.1
+
+
+def day_status(key, amount, goals, floors):
+    """'ok', 'warn' or 'miss' for one nutrient on one day.
+
+    `goals` and `floors` are the ones in force THAT day (load_daily_targets /
+    load_floors with its date). A period with no floor has no "too low": you
+    cannot miss a minimum that was never set.
+
+    One rule in one place, so the history bars and the day card can never
+    disagree about what a day was worth.
+    """
+    goal = goals.get(key)
+    if goal is None:
+        return "info"
+    floor = floors.get(key)
+
+    if key in BAND_KEYS:
+        if floor and amount < floor:
+            return "miss"
+        if amount > goal * OVER_BAND_TOLERANCE:
+            return "miss"
+        return "ok" if amount <= goal else "warn"
+
+    if amount >= goal:
+        return "ok"
+    if floor and amount < floor:
+        return "miss"
+    return "warn"
 
 
 def _number(value):
@@ -148,7 +314,7 @@ def _status(target, intake, coverage, has_food):
     return "Over limit" if complete else "Over limit; data incomplete"
 
 
-def compare_daily_targets(log_rows, targets=None):
+def compare_daily_targets(log_rows, targets=None, on=None):
     """Return target, consumed amount, data coverage, and status for each target.
 
     Coverage is weighted by logged food grams. Glycemic index is averaged by
@@ -158,7 +324,7 @@ def compare_daily_targets(log_rows, targets=None):
     For nutrients in config/absorption.json, `intake` is the amount absorbed
     (each food's share) and `eaten` the label amount before absorption.
     """
-    targets = load_daily_targets() if targets is None else targets
+    targets = load_daily_targets(on) if targets is None else targets
     absorption = load_absorption()
     totals = {target["key"]: 0.0 for target in targets}
     # Before absorption: what the labels say was eaten. Equal to totals for

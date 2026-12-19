@@ -17,6 +17,7 @@ import streamlit as st
 
 from analytics.targets import load_daily_targets
 from services import cache
+from services.clock import current_day
 from ui.clipboard import copy_button
 from ui.entries import build_entries
 from ui.nutrition_preview import pretty
@@ -35,13 +36,11 @@ MACROS = [
 ]
 FIELDS = [name for _key, name, _digits in MACROS]
 
-
 def _amount(value, digits):
     formatted = f"{value:,.{digits}f}".replace(",", "")
     if "." in formatted:
         formatted = formatted.rstrip("0").rstrip(".")
     return formatted
-
 
 def _values(nutrients):
     """The macro columns, in FIELDS order, pipe-delimited."""
@@ -50,11 +49,9 @@ def _values(nutrients):
         for key, _name, digits in MACROS
     )
 
-
 def _grams(entry):
     rows = entry["rows"] if entry["kind"] == "meal" else [entry["row"]]
     return sum(float(r["grams"]) for r in rows)
-
 
 def _targets_line():
     """What the numbers are supposed to look like, so a model need not ask."""
@@ -73,11 +70,9 @@ def _targets_line():
             parts.append(f"{name} <={value} (limit)")
     return " | ".join(parts)
 
-
 def _window(days):
-    end = date.today()
+    end = current_day()
     return end - timedelta(days=days - 1), end
-
 
 def build_report(days=7):
     """The text itself. Returns None when nothing was logged in the window."""
@@ -148,16 +143,28 @@ def build_report(days=7):
 
     return "\n".join(lines)
 
-
-def render_copy_button(days=7):
+def _copy_one(label, days, empty_message):
     try:
         report = build_report(days)
     except Exception as e:
-        st.caption(f"Couldn't build the {days}-day report: {e}")
+        st.caption(f"Couldn't build that report: {e}")
         return
 
     if report is None:
-        st.caption(f"Nothing logged in the last {days} days.")
+        st.caption(empty_message)
         return
 
-    copy_button(report, f"Copy last {days} days")
+    copy_button(report, label)
+
+def render_copy_buttons(days=30):
+    """Two ways to paste this into a chat: today alone, or the whole window.
+
+    Today is what you ask about most ("is this enough protein?"); the window
+    is for "how has this month gone?". Both windows end today, whatever date
+    the screen is showing.
+    """
+    today_column, window_column = st.columns(2)
+    with today_column:
+        _copy_one("Copy today's log", 1, "Nothing logged today.")
+    with window_column:
+        _copy_one(f"Copy last {days} days", days, f"Nothing logged in the last {days} days.")

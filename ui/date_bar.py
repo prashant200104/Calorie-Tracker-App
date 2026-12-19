@@ -8,26 +8,25 @@ from datetime import date
 
 import streamlit as st
 
+from services.clock import current_day
+
 DATE_KEY = "active_date"
 PICKER_KEY = "show_date_picker"
 
-
 def get_active_date():
     if DATE_KEY not in st.session_state:
-        st.session_state[DATE_KEY] = date.today()
+        st.session_state[DATE_KEY] = current_day()
     return st.session_state[DATE_KEY]
-
 
 def set_active_date(value):
     st.session_state[DATE_KEY] = value
-
 
 @st.fragment
 def render_date_bar():
     """A fragment: opening or closing the picker reruns this bar alone.
     Actually changing the date reruns the app, because the whole screen is
     about that day."""
-    today = date.today()
+    today = current_day()
     active = get_active_date()
     is_today = active == today
 
