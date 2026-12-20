@@ -18,7 +18,7 @@ import streamlit as st
 from analytics.targets import load_daily_targets
 from services import cache
 from services.clock import current_day
-from ui.clipboard import copy_button
+from ui.clipboard import copy_button, idle_button
 from ui.entries import build_entries
 from ui.nutrition_preview import pretty
 
@@ -71,7 +71,17 @@ def _targets_line():
     return " | ".join(parts)
 
 def _window(days):
+    """The span the report covers.
+
+    A multi-day window stops at the last COMPLETE day. Today is half written
+    until bedtime, and one unfinished day among thirty drags every average
+    down -- the daily average line most of all, which is the number a chat
+    reads first. "Copy today" is the exception: a part-finished day is
+    exactly what it is for.
+    """
     end = current_day()
+    if days > 1:
+        end -= timedelta(days=1)
     return end - timedelta(days=days - 1), end
 
 def build_report(days=7):
@@ -143,28 +153,29 @@ def build_report(days=7):
 
     return "\n".join(lines)
 
-def _copy_one(label, days, empty_message):
-    try:
-        report = build_report(days)
-    except Exception as e:
-        st.caption(f"Couldn't build that report: {e}")
-        return
-
-    if report is None:
-        st.caption(empty_message)
-        return
-
-    copy_button(report, label)
-
 def render_copy_buttons(days=30):
     """Two ways to paste this into a chat: today alone, or the whole window.
 
     Today is what you ask about most ("is this enough protein?"); the window
-    is for "how has this month gone?". Both windows end today, whatever date
-    the screen is showing.
+    is for "how has this month gone?" and therefore ends yesterday, so a
+    part-logged today cannot skew it.
+
+    Both stay on screen whatever has been logged. The one with nothing in it
+    greys out and says so, rather than vanishing or being swapped for a line
+    of text half the width of its neighbour.
     """
-    today_column, window_column = st.columns(2)
-    with today_column:
-        _copy_one("Copy today's log", 1, "Nothing logged today.")
-    with window_column:
-        _copy_one(f"Copy last {days} days", days, f"Nothing logged in the last {days} days.")
+    wanted = [
+        ("Copy today's log", 1, "Nothing logged today"),
+        (f"Copy last {days} days", days, f"Nothing in the last {days} days"),
+    ]
+    for column, (label, span, empty) in zip(st.columns(len(wanted)), wanted):
+        with column:
+            try:
+                report = build_report(span)
+            except Exception as error:
+                st.caption(f"Couldn't build that report: {error}")
+                continue
+            if report:
+                copy_button(report, label)
+            else:
+                idle_button(empty)

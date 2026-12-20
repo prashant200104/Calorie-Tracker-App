@@ -117,6 +117,15 @@ CHART_KEYS = ("calories", "macros")
 STATUS_COLORS = {"ok": "#059669", "warn": "#d97706", "miss": "#e11d48", "info": "#64748b"}
 STATUS_ORDER = ["ok", "warn", "miss", "info"]
 
+# The eight-week trend. Half again as tall as the day charts, because its
+# scale is pinned to 0-10 and a good run sits in a narrow band near the top:
+# at 170px a point of difference was barely a few pixels.
+WEEKLY_HEIGHT = 255
+# Vega-Lite draws a bar at 90% of its slot by default (paddingInner 0.1).
+# 0.9 x 0.7 = 0.63 leaves each bar 30% narrower, with the space going
+# between them, so eight weeks read as eight marks rather than a block.
+WEEKLY_BAR_PADDING = 0.37
+
 
 def _scale_top(values, goals, step):
     """The top of a chart's scale: clear of the biggest day AND the biggest
@@ -517,6 +526,7 @@ def render_weekly_scores(weeks, color, title, key):
 
     chart = alt.Chart(df).mark_bar(color=color, cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
         x=alt.X("axis:O", sort=list(df["axis"]), title=None,
+                scale=alt.Scale(paddingInner=WEEKLY_BAR_PADDING),
                 axis=alt.Axis(labelAngle=0, tickSize=0, labelPadding=6,
                               labelExpr="split(datum.label, '|')")),
         y=alt.Y("score:Q", title=None, scale=alt.Scale(domain=[0, 10]),
@@ -526,7 +536,8 @@ def render_weekly_scores(weeks, color, title, key):
                  alt.Tooltip("score:Q", title="Score", format=".1f")],
     ).add_params(
         alt.selection_point(name=PICK, fields=["week"], on="click")
-    ).properties(height=170, title=f"{title} · each bar = one week · tap a week")
+    ).properties(height=WEEKLY_HEIGHT,
+                 title=f"{title} · each bar = one week · tap a week")
 
     st.altair_chart(_axes(chart, mode), width="stretch", key=key, on_select="rerun")
     return picked

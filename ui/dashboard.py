@@ -218,14 +218,19 @@ def _target_percentage(result):
     return f"{percentage:.0f}%{marker}"
 
 def _window_percentages(selected_date, days=TARGET_WINDOW_DAYS):
-    """Per nutrient over the last `days`: the average amount eaten, that as a
-    share of the goal, and whether the food data behind it was complete.
+    """Per nutrient over the last `days` COMPLETE days: the average amount
+    eaten, that as a share of the goal, and whether the data was complete.
 
     Averaged over LOGGED days only, so a day you forgot does not read as a day
     you ate nothing, and each day is measured against the goal it had.
     """
+    # A day still being logged is not a low day, it is an unfinished one. At
+    # 11 am today holds one meal, and counting it would drag every average
+    # down until evening -- so the window stops at the last COMPLETE day.
+    # The gut and testosterone scores already do this (see _days_before).
+    end = selected_date - timedelta(days=1) if selected_date == current_day() else selected_date
     try:
-        rows = cache.logs_between(selected_date - timedelta(days=days - 1), selected_date)
+        rows = cache.logs_between(end - timedelta(days=days - 1), end)
     except Exception:
         return {}
 
@@ -271,70 +276,56 @@ def _window_average(entry, unit):
     _share, amount, complete = entry
     return f"{_format_target_amount(amount)} {unit}{'' if complete else '*'}"
 
-def bucket_goals(results, almost_share, groups):
-    """Split the micronutrient goals into covered, almost and deficit.
+def summarise_goals(results, window, almost_share, groups):
+    """(covered, almost, deficit, [worst-first labels]) over the window.
 
-    `groups` picks the display groups that count -- vitamins, minerals and
-    amino acids. Macros and fats are already the hero card and the charts,
-    and a LIMIT at 100% is the opposite of covered, so neither belongs here.
+    One function so the count and the list can never disagree: the names
+    below the summary ARE its deficit number, spelled out.
 
-    A goal with no usable food data falls into deficit: nothing shows you
-    met it, and every goal has to land somewhere for the three to add up to
-    the total.
+    Measured over 30 days, not today. Vitamins A, D, E and K are stored, so
+    one low Tuesday means nothing and a month's average means a lot.
+
+    Goals only, in the configured groups. A LIMIT at 100% is the ceiling
+    reached, the opposite of covered. A goal with no data in the whole window
+    counts as deficit and is named as such: nothing shows you met it.
     """
-    covered = almost = deficit = 0
-    for result in results:
-        if result["mode"] != "goal" or result.get("group") not in groups:
-            continue
-        intake, target = result["intake"], result["value"]
-        share = intake / target if intake is not None and target else 0
-        if share >= 1:
-            covered += 1
-        elif share >= almost_share:
-            almost += 1
-        else:
-            deficit += 1
-    return covered, almost, deficit
-
-def _deficits(results, window, almost_share, groups):
-    """The nutrients running short over the window, worst first.
-
-    Measured over 30 days, not today: a vitamin you store swings wildly day
-    to day, and one low Tuesday says nothing. A nutrient with no data at all
-    is left out -- that is a gap in the food table, not a shortfall, and the
-    * marks the ones whose average rests on partial data.
-    """
+    covered = almost = 0
     short = []
     for result in results:
         if result["mode"] != "goal" or result.get("group") not in groups:
             continue
         entry = window.get(result["key"])
-        if not entry or entry[0] is None or entry[0] >= almost_share * 100:
-            continue
-        share, _amount, complete = entry
-        short.append((share, f"{result['label']}: {share:.0f}%{'' if complete else '*'}"))
-    return [text for _share, text in sorted(short)]
+        share = entry[0] if entry else None
+        if share is None:
+            short.append((-1, f"{result['label']}: no data"))
+        elif share >= 100:
+            covered += 1
+        elif share >= almost_share * 100:
+            almost += 1
+        else:
+            complete = entry[2]
+            short.append((share, f"{result['label']}: {share:.0f}%{'' if complete else '*'}"))
+    return covered, almost, len(short), [text for _s, text in sorted(short)]
 
 
 def render_target_comparison(log_rows, selected_date):
     results = compare_daily_targets(log_rows)
     window = _window_percentages(selected_date)
-    covered, almost, deficit = bucket_goals(
-        results, load_almost_share(), load_summary_groups()
+    covered, almost, deficit, short = summarise_goals(
+        results, window, load_almost_share(), load_summary_groups()
     )
 
     if not log_rows:
         st.caption("Daily targets: log food to compare your intake.")
     else:
         st.caption(
-            f"Total targets: {covered + almost + deficit} | "
+            f"Over 30 days — Total targets: {covered + almost + deficit} | "
             f"Covered: {covered} | Almost: {almost} | Deficit: {deficit}"
         )
 
     with st.expander("Macro / Micro Daily Targets"):
-        short = _deficits(results, window, load_almost_share(), load_summary_groups())
         if short:
-            st.caption("Short over 30 days — " + " | ".join(short))
+            st.caption(" | ".join(short))
         rows = []
         for result in results:
             intake = result["intake"]
@@ -456,6 +447,8 @@ def _wrapped_list(rows):
 
 # Bar colours for the weekly trends, matching each section's card.
 GUT_COLOR, TESTO_COLOR = "#db2777", "#7c3aed"
+# Scores print to one decimal, so anything under half a step is rounding.
+ROUNDING_STEP = 0.05
 
 def _weekly_scores(score_fn, selected_date, weeks=8, min_days=3):
     """[{label, score, result}] for the `weeks` 7-day blocks ending the day
@@ -477,19 +470,60 @@ def _weekly_scores(score_fn, selected_date, weeks=8, min_days=3):
                         "result": result, "start": w_start, "end": w_end})
     return out
 
+def _dropped_day(selected_date, window_days):
+    """The day that falls out of the window when it rolls on to `selected_date`.
+
+    Both reads are the cached ones the cards already use, so this costs no
+    query.
+    """
+    try:
+        before = {str(r["date"]) for r in _days_before(selected_date, window_days)
+                  if r.get("foods")}
+        after = {str(r["date"]) for r in _window_rows(selected_date, window_days)
+                 if r.get("foods")}
+    except Exception:
+        return None
+    gone = sorted(before - after)
+    return date.fromisoformat(gone[0]) if gone else None
+
+
 def _including_line(week_score, score_fn, window_days, selected_date):
-    """'This week 9.6/10 · with today 9.6/10' under a score card: the card's
+    """'This week 8.1/10 · with today 8.2/10' under a score card: the card's
     week (the days before the selected one), then the same window ending ON
-    the selected day -- which is what tomorrow's card will show."""
+    the selected day -- which is what tomorrow's card will show.
+
+    With nothing logged that day the second number is still real, but it is
+    NOT today's doing: an empty day does not join the window, it pushes the
+    oldest day OUT of it. So the line says which day left instead of
+    crediting food that was never eaten.
+    """
+    try:
+        eaten = any(row.get("foods") for row in cache.logs_for_date(selected_date))
+    except Exception:
+        eaten = False
     try:
         now = score_fn(_window_rows(selected_date, window_days))
     except Exception:
         now = None
+
     line = f"This week {week_score:.1f}/10"
     if now:
         when = "today" if selected_date == current_day() else f"{selected_date:%-d %b}"
-        line += f" · with {when} {now['score']:.1f}/10"
+        if eaten:
+            line += f" · with {when} {now['score']:.1f}/10"
+        else:
+            dropped = _dropped_day(selected_date, window_days)
+            leaving = f"{dropped:%-d %b} drops out" if dropped else "the window rolls on"
+            # Below half a displayed step the two scores differ only in how
+            # they round. Printing "8.1 · 8.2" would turn 0.03 of a point
+            # into something that looks like a move.
+            if abs(now["score"] - week_score) < ROUNDING_STEP:
+                line += f" · about the same once {leaving}"
+            else:
+                line += f" · {now['score']:.1f}/10 once {leaving}"
+            line += f" — nothing logged {when} yet"
     st.caption(line)
+
 
 def _chart_key(key):
     """The chart's widget key. Closing a pop-up bumps the version, which

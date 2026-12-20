@@ -78,3 +78,37 @@ def copy_button(text, label="Copy", height=46):
         st.iframe(page, height=height)
     else:
         components.html(page, height=height)
+
+
+def idle_button(label, height=46):
+    """The same shape as copy_button, greyed and inert.
+
+    Used where there is nothing to copy: the row keeps its balance and says
+    why, instead of collapsing or leaving a line of grey text beside a green
+    button.
+    """
+    label_json = json.dumps(label).replace("</", "<\\/")
+    page = f"""
+<style>
+  :root {{ color-scheme: light dark; }}
+  html, body {{ margin: 0; }}
+  button {{
+    width: 100%;
+    padding: .55rem .75rem;
+    font: 600 .9rem/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #fff;
+    background: #64748b;
+    border: 0;
+    border-radius: .5rem;
+    cursor: default;
+  }}
+</style>
+<button id="ct-idle" disabled></button>
+<script>
+  document.getElementById("ct-idle").textContent = {label_json};
+</script>
+"""
+    if hasattr(st, "iframe"):
+        st.iframe(page, height=height)
+    else:
+        components.html(page, height=height)
